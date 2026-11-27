@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+
+if ! command -v nvim >/dev/null 2>&1; then
+  echo "polkit-nvim-ui: nvim is not in PATH" >&2
+  exit 127
+fi
+
+POLKIT_NVIM_ROOT="$root" exec nvim --clean \
+  --cmd 'lua vim.opt.runtimepath:prepend(vim.env.POLKIT_NVIM_ROOT)' \
+  -c 'lua require("polkit.ui.client").run()'
