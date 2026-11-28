@@ -214,12 +214,19 @@ polkit-agentd/
 
 ```
 polkit.nvim/
-  lua/polkit/ui/client.lua    socket loop and input
+  lua/polkit/init.lua         public run() entry point
+  lua/polkit/protocol.lua     JSON/base64 helpers
+  lua/polkit/health.lua       :checkhealth polkit
+  lua/polkit/ui/client.lua    socket loop and process lifetime
+  lua/polkit/ui/session.lua   protocol state machine
+  lua/polkit/ui/input.lua     line editor and keyboard loop
   lua/polkit/ui/render.lua    scratch buffer rendering
-  lua/polkit/ui/protocol.lua  JSON/base64 helpers
   plugin/polkit.lua           :PolkitUI
   bin/polkit-nvim-ui          launcher used by the daemon
-  tests/run.lua
+  tests/run.lua               test runner
+  tests/spec/                 protocol, input, session, render and client specs
+  tests/harness.lua           dependency-free describe/it harness
+  tests/assert.lua            assertions used by the specs
 ```
 
 ## Phases

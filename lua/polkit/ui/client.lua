@@ -1,66 +1,53 @@
+local input = require("polkit.ui.input")
 local protocol = require("polkit.protocol")
 local render = require("polkit.ui.render")
+local session = require("polkit.ui.session")
 
 local M = {}
 
 local uv = vim.uv or vim.loop
 
-local function read_input(prompt, secret)
-  local chars = {}
+-- Keep the final state on screen for a moment before the scratch buffer is
+-- closed. The daemon starts one UI process per request.
+local CLOSE_DELAY_MS = 200
 
-  local function draw()
-    local shown = secret and string.rep("*", #chars) or table.concat(chars)
-    vim.api.nvim_echo({ { prompt .. shown, "Question" } }, false, {})
-    vim.cmd("redraw")
-  end
+---@class polkit.RunOpts
+---@field exit boolean? Quit nvim when the request ends (default true)
+---@field socket_path string? Override POLKIT_AGENTD_SOCKET
+---@field read_input (fun(prompt: string, secret: boolean): string?)? Override the keyboard reader
 
-  draw()
-  while true do
-    local ok, char = pcall(vim.fn.getcharstr)
-    if not ok then
-      vim.api.nvim_echo({ { "" } }, false, {})
-      return nil
-    end
-
-    if char == "\r" or char == "\n" then
-      vim.api.nvim_echo({ { "" } }, false, {})
-      return table.concat(chars)
-    elseif char == "\27" or char == "\3" or char == "\4" then
-      vim.api.nvim_echo({ { "" } }, false, {})
-      return nil
-    elseif char == "\127" or char == "\128" or char == "\8" then
-      table.remove(chars)
-      draw()
-    elseif char == "\21" then
-      chars = {}
-      draw()
-    elseif char == "\23" then
-      while #chars > 0 and chars[#chars]:match("%s") do
-        table.remove(chars)
-      end
-      while #chars > 0 and not chars[#chars]:match("%s") do
-        table.remove(chars)
-      end
-      draw()
-    elseif #char > 1 and char:sub(1, 1) == "\27" then
-      -- Ignore other escape sequences (arrows, function keys).
-    elseif char:byte() and char:byte() >= 32 then
-      table.insert(chars, char)
-      draw()
-    end
-  end
-end
-
+---Connect to polkit-agentd and run one UI request.
+---
+---Returns false when the daemon socket is not configured. Connection and
+---protocol failures are reported through `vim.notify` and end the UI.
+---@param opts polkit.RunOpts?
+---@return boolean
 function M.run(opts)
   opts = opts or {}
   local exit_on_done = opts.exit ~= false
-  local socket_path = vim.env.POLKIT_AGENTD_SOCKET
+  local socket_path = opts.socket_path or vim.env.POLKIT_AGENTD_SOCKET
   if not socket_path or socket_path == "" then
-    error("POLKIT_AGENTD_SOCKET is not set; polkit.nvim must be started by polkit-agentd")
+    vim.notify(
+      "polkit: POLKIT_AGENTD_SOCKET is not set; polkit.nvim must be started by polkit-agentd",
+      vim.log.levels.ERROR
+    )
+    if exit_on_done then
+      vim.cmd("cq")
+    end
+    return false
   end
 
   local renderer = render.new()
   local pipe = uv.new_pipe(false)
+  if not pipe then
+    renderer:close()
+    vim.notify("polkit: cannot create a socket pipe", vim.log.levels.ERROR)
+    if exit_on_done then
+      vim.cmd("cq")
+    end
+    return false
+  end
+
   local buffer = ""
   local closed = false
   local finished = false
@@ -93,7 +80,7 @@ function M.run(opts)
           vim.notify(renderer.done, vim.log.levels.INFO)
         end
       end
-    end, 200)
+    end, CLOSE_DELAY_MS)
   end
 
   local function send(message)
@@ -101,7 +88,19 @@ function M.run(opts)
       return
     end
     local ok, err = pcall(function()
-      pipe:write(protocol.encode(message) .. "\n")
+      pipe:write(protocol.encode(message) .. "\n", function(write_err)
+        if write_err then
+          vim.schedule(function()
+            if not closed then
+              vim.notify(
+                "polkit: cannot send to daemon: " .. tostring(write_err),
+                vim.log.levels.ERROR
+              )
+            end
+            quit()
+          end)
+        end
+      end)
     end)
     if not ok then
       vim.notify("polkit: cannot send to daemon: " .. tostring(err), vim.log.levels.ERROR)
@@ -115,63 +114,20 @@ function M.run(opts)
     quit()
   end
 
-  local function handle(message)
-    if message.type == "auth_request" then
-      renderer:set_request(message)
-      local identities = message.identities or {}
-      if #identities == 1 then
-        renderer:set_identity(identities[1])
-        send({
-          type = "select_identity",
-          id = message.id,
-          uid = identities[1].uid,
-        })
-        return
-      end
-
-      local choice = read_input("Authenticate as [1]: ", false)
-      if choice == nil then
-        cancel(message.id)
-        return
-      end
-      local index = tonumber(choice) or 1
-      if index < 1 or index > #identities then
-        index = 1
-      end
-      renderer:set_identity(identities[index])
-      send({
-        type = "select_identity",
-        id = message.id,
-        uid = identities[index].uid,
-      })
-    elseif message.type == "prompt" then
-      renderer:set_prompt(message.text)
-      local value = read_input(message.text, not message.echo)
-      if value == nil then
-        cancel(message.id)
-        return
-      end
-      send({
-        type = "respond",
-        id = message.id,
-        value = protocol.encode_secret(value),
-      })
-      renderer:set_info("Waiting for authentication…")
-    elseif message.type == "info" then
-      renderer:set_info(message.text)
-    elseif message.type == "error" then
-      renderer:set_error(message.text, message.attempt, message.max_attempts)
-    elseif message.type == "cancel_request" then
-      renderer:set_done("cancelled", message.reason)
-      quit()
-    elseif message.type == "done" then
-      renderer:set_done(message.result, message.message)
-      quit()
-    end
-  end
+  local session_state = session.new({
+    render = renderer,
+    send = send,
+    read_input = opts.read_input or input.read,
+    cancel = cancel,
+    finish = quit,
+  })
 
   local function drain()
-    while true do
+    if finished then
+      return
+    end
+
+    while not finished do
       local newline = buffer:find("\n", 1, true)
       if not newline then
         break
@@ -185,7 +141,7 @@ function M.run(opts)
           quit()
           return
         end
-        local handled, err = pcall(handle, message)
+        local handled, err = pcall(session_state.handle, session_state, message)
         if not handled then
           vim.notify("polkit: " .. tostring(err), vim.log.levels.ERROR)
           quit()
@@ -198,6 +154,9 @@ function M.run(opts)
   pipe:connect(socket_path, function(err)
     if err then
       vim.schedule(function()
+        if closed then
+          return
+        end
         vim.notify(
           "polkit: cannot connect to " .. socket_path .. ": " .. tostring(err),
           vim.log.levels.ERROR
@@ -236,10 +195,15 @@ function M.run(opts)
       return
     end
     vim.schedule(function()
+      if finished then
+        return
+      end
       buffer = buffer .. data
       drain()
     end)
   end)
+
+  return true
 end
 
 return M

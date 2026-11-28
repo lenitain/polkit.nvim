@@ -1,8 +1,14 @@
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("polkit")
+local highlights_defined = false
 
 local function define_highlights()
+  if highlights_defined then
+    return
+  end
+  highlights_defined = true
+
   vim.api.nvim_set_hl(0, "PolkitTitle", { link = "Title", default = true })
   vim.api.nvim_set_hl(0, "PolkitLabel", { link = "Identifier", default = true })
   vim.api.nvim_set_hl(0, "PolkitValue", { link = "Normal", default = true })
@@ -12,60 +18,70 @@ local function define_highlights()
   vim.api.nvim_set_hl(0, "PolkitPrompt", { link = "Question", default = true })
 end
 
-local Renderer = {}
-Renderer.__index = Renderer
+---@class polkit.RenderState
+---@field request table?
+---@field identity table?
+---@field status string?
+---@field status_hl string?
+---@field done string?
+---@field done_hl string?
 
-function M.new()
-  define_highlights()
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].buftype = "nofile"
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].swapfile = false
-  vim.bo[buf].undolevels = -1
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].filetype = "polkit"
-  local previous_buf = vim.api.nvim_get_current_buf()
-  vim.api.nvim_win_set_buf(0, buf)
+---@class polkit.RenderModel
+---@field lines string[]
+---@field highlights table<integer, table>
 
-  return setmetatable({
-    buf = buf,
-    previous_buf = previous_buf,
-    request = nil,
-    status = nil,
-    status_hl = "PolkitMuted",
-    identity = nil,
-    done = nil,
-  }, Renderer)
-end
-
+---@param value any
+---@return boolean
 local function is_null(value)
   return value == nil or value == vim.NIL
 end
 
+---@param info table?
+---@return string?
 local function command_line(info)
   if is_null(info) then
     return nil
   end
-  local cmdline = info.cmdline or {}
+  ---@cast info table
+
+  local cmdline = info.cmdline
+  if is_null(cmdline) then
+    cmdline = {}
+  end
+  ---@cast cmdline string[]
+
   local text = table.concat(cmdline, " ")
   if text == "" then
     text = info.exe or info.comm or "?"
   end
-  return string.format("%s (pid %d)", text, info.pid)
+
+  local pid = info.pid
+  if is_null(pid) then
+    return text
+  end
+  ---@cast pid integer
+
+  return string.format("%s (pid %d)", text, pid)
 end
 
+---@param identity table
+---@return string
 local function identity_label(identity)
   return string.format("%s (uid %d)", identity.username or "?", identity.uid)
 end
 
-function Renderer:render()
-  if not self.request then
-    return
-  end
-
+---Build the buffer content for one renderer state.
+---
+---This is the presentation model without a buffer, so line layout and
+---highlight selection can be tested without opening a window.
+---@param state polkit.RenderState
+---@return polkit.RenderModel
+function M.build(state)
   local lines = {}
   local highlights = {}
 
+  ---@param text string
+  ---@param hl string?
   local function push(text, hl)
     lines[#lines + 1] = text
     if hl then
@@ -73,28 +89,34 @@ function Renderer:render()
     end
   end
 
+  local request = state.request
+  if not request then
+    return { lines = lines, highlights = highlights }
+  end
+
+  local action = is_null(request.action) and {} or request.action
+
   push("Authentication Required", "PolkitTitle")
   push("")
 
-  local message = self.request.action.message or ""
-  for line in (message .. "\n"):gmatch("(.-)\n") do
+  for line in ((action.message or "") .. "\n"):gmatch("(.-)\n") do
     push(line)
   end
 
   push("")
-  push("Action: " .. (self.request.action.id or ""), "PolkitLabel")
+  push("Action: " .. (action.id or ""), "PolkitLabel")
   push("")
 
-  local caller = command_line(self.request.caller)
+  local caller = command_line(request.caller)
   if caller then
     push("Caller: " .. caller, "PolkitMuted")
   end
-  local subject = command_line(self.request.subject)
+  local subject = command_line(request.subject)
   if subject then
     push("Subject: " .. subject, "PolkitMuted")
   end
 
-  local details = is_null(self.request.details) and {} or self.request.details
+  local details = is_null(request.details) and {} or request.details
   local keys = vim.tbl_keys(details)
   table.sort(keys)
   if #keys > 0 then
@@ -107,42 +129,87 @@ function Renderer:render()
 
   push("")
   push("Authenticate as", "PolkitLabel")
-  local identities = is_null(self.request.identities) and {} or self.request.identities
+  local identities = is_null(request.identities) and {} or request.identities
   for _, identity in ipairs(identities) do
-    local prefix = self.identity and self.identity.uid == identity.uid and "* " or "  "
+    local prefix = state.identity and state.identity.uid == identity.uid and "* " or "  "
     push(prefix .. identity_label(identity), "PolkitValue")
   end
 
-  local attempt = self.request.attempt or 1
-  local max_attempts = self.request.max_attempts or 3
+  local attempt = request.attempt or 1
+  local max_attempts = request.max_attempts or 3
   push("")
   push(string.format("Attempt %d/%d", attempt, max_attempts), "PolkitMuted")
-  if (self.request.pending or 0) > 0 then
-    push(string.format("%d more request(s) waiting", self.request.pending), "PolkitMuted")
+  if (request.pending or 0) > 0 then
+    push(string.format("%d more request(s) waiting", request.pending), "PolkitMuted")
   end
 
-  if self.status then
+  if state.status then
     push("")
-    push(self.status, self.status_hl)
+    push(state.status, state.status_hl)
   end
 
-  if self.done then
+  if state.done then
     push("")
-    push(self.done, self.done_hl or "PolkitInfo")
+    push(state.done, state.done_hl or "PolkitInfo")
   end
 
   push("")
   push("Enter submit · Esc cancel", "PolkitPrompt")
 
+  return { lines = lines, highlights = highlights }
+end
+
+---@class polkit.Renderer : polkit.RenderState
+---@field buf integer
+---@field win integer
+---@field previous_buf integer
+local Renderer = {}
+Renderer.__index = Renderer
+
+---Create a scratch buffer and switch the current window to it.
+---@return polkit.Renderer
+function M.new()
+  define_highlights()
+
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].buftype = "nofile"
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].swapfile = false
+  vim.bo[buf].undolevels = -1
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].filetype = "polkit"
+
+  local win = vim.api.nvim_get_current_win()
+  local previous_buf = vim.api.nvim_win_get_buf(win)
+  vim.api.nvim_win_set_buf(win, buf)
+
+  return setmetatable({
+    buf = buf,
+    win = win,
+    previous_buf = previous_buf,
+    request = nil,
+    status = nil,
+    status_hl = "PolkitMuted",
+    identity = nil,
+    done = nil,
+    done_hl = nil,
+  }, Renderer)
+end
+
+function Renderer:render()
+  local model = M.build(self)
+
   vim.bo[self.buf].modifiable = true
-  vim.api.nvim_buf_set_lines(self.buf, 0, -1, false, lines)
+  vim.api.nvim_buf_set_lines(self.buf, 0, -1, false, model.lines)
   vim.bo[self.buf].modifiable = false
+
   vim.api.nvim_buf_clear_namespace(self.buf, ns, 0, -1)
-  for _, highlight in ipairs(highlights) do
+  for _, highlight in ipairs(model.highlights) do
     vim.api.nvim_buf_add_highlight(self.buf, ns, highlight[2], highlight[1], 0, -1)
   end
 end
 
+---@param request table
 function Renderer:set_request(request)
   self.request = request
   self.identity = nil
@@ -151,17 +218,22 @@ function Renderer:set_request(request)
   self:render()
 end
 
+---@param identity table
 function Renderer:set_identity(identity)
   self.identity = identity
   self:render()
 end
 
+---@param text string
 function Renderer:set_info(text)
   self.status = text
   self.status_hl = "PolkitInfo"
   self:render()
 end
 
+---@param text string
+---@param attempt integer?
+---@param max_attempts integer?
 function Renderer:set_error(text, attempt, max_attempts)
   self.status = text
   self.status_hl = "PolkitError"
@@ -172,6 +244,8 @@ function Renderer:set_error(text, attempt, max_attempts)
   self:render()
 end
 
+---@param result string?
+---@param message string?
 function Renderer:set_done(result, message)
   local labels = {
     success = "Authenticated",
@@ -179,7 +253,7 @@ function Renderer:set_done(result, message)
     cancelled = "Authentication cancelled",
     error = "Authentication error",
   }
-  self.done = labels[result] or result
+  self.done = labels[result] or tostring(result or "unknown")
   self.done_hl = result == "success" and "PolkitInfo" or "PolkitError"
   if message and message ~= vim.NIL and message ~= "" then
     self.done = self.done .. ": " .. message
@@ -187,6 +261,7 @@ function Renderer:set_done(result, message)
   self:render()
 end
 
+---@param text string
 function Renderer:set_prompt(text)
   self.status = text
   self.status_hl = "PolkitPrompt"
@@ -194,12 +269,17 @@ function Renderer:set_prompt(text)
 end
 
 function Renderer:close()
-  if self.buf and vim.api.nvim_buf_is_valid(self.buf) then
-    if self.previous_buf and vim.api.nvim_buf_is_valid(self.previous_buf) then
-      pcall(vim.api.nvim_win_set_buf, 0, self.previous_buf)
-    end
-    pcall(vim.api.nvim_buf_delete, self.buf, { force = true })
+  if not self.buf or not vim.api.nvim_buf_is_valid(self.buf) then
+    return
   end
+
+  if vim.api.nvim_win_is_valid(self.win) and vim.api.nvim_win_get_buf(self.win) == self.buf then
+    if self.previous_buf and vim.api.nvim_buf_is_valid(self.previous_buf) then
+      pcall(vim.api.nvim_win_set_buf, self.win, self.previous_buf)
+    end
+  end
+
+  pcall(vim.api.nvim_buf_delete, self.buf, { force = true })
 end
 
 M.Renderer = Renderer

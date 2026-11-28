@@ -10,4 +10,4 @@ fi
 
 POLKIT_NVIM_ROOT="$root" exec nvim --clean \
   --cmd 'lua vim.opt.runtimepath:prepend(vim.env.POLKIT_NVIM_ROOT)' \
-  -c 'lua require("polkit.ui.client").run()'
+  -c 'lua require("polkit").run()'

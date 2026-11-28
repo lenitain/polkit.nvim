@@ -1,0 +1,228 @@
+local assert = require("tests.assert")
+local render = require("polkit.ui.render")
+
+local function request(overrides)
+  local base = {
+    type = "auth_request",
+    id = "1-1",
+    action = {
+      id = "org.freedesktop.policykit.exec",
+      message = "Authentication is required",
+      icon_name = "",
+    },
+    details = {
+      ["polkit.caller-pid"] = "1234",
+      ["z-last"] = "last",
+      ["a-first"] = "first",
+    },
+    caller = { pid = 1234, cmdline = { "pkexec", "true" } },
+    subject = { pid = 1235, cmdline = { "systemctl", "restart", "nginx" } },
+    identities = {
+      { kind = "unix-user", uid = 1000, username = "lenitain" },
+      { kind = "unix-user", uid = 1001, username = "other" },
+    },
+    attempt = 1,
+    max_attempts = 3,
+    pending = 0,
+  }
+  return vim.tbl_extend("force", base, overrides or {})
+end
+
+local function text(state)
+  return table.concat(render.build(state).lines, "\n")
+end
+
+local function line_index(lines, needle)
+  for index, line in ipairs(lines) do
+    if line:find(needle, 1, true) then
+      return index
+    end
+  end
+end
+
+local function buffer_text(renderer)
+  return table.concat(vim.api.nvim_buf_get_lines(renderer.buf, 0, -1, false), "\n")
+end
+
+describe("render model", function()
+  it("renders the request header and action", function()
+    local output = text({ request = request() })
+
+    assert.is_true(output:find("Authentication Required", 1, true) ~= nil)
+    assert.is_true(output:find("Authentication is required", 1, true) ~= nil)
+    assert.is_true(output:find("Action: org.freedesktop.policykit.exec", 1, true) ~= nil)
+  end)
+
+  it("renders the caller and subject command lines", function()
+    local output = text({ request = request() })
+
+    assert.is_true(output:find("Caller: pkexec true (pid 1234)", 1, true) ~= nil)
+    assert.is_true(output:find("Subject: systemctl restart nginx (pid 1235)", 1, true) ~= nil)
+  end)
+
+  it("sorts details by key", function()
+    local output = text({ request = request() })
+    local lines = render.build({ request = request() }).lines
+    local first = line_index(lines, "a-first = first")
+    local last = line_index(lines, "z-last = last")
+
+    assert.is_true(output:find("Details", 1, true) ~= nil)
+    assert.is_true(first ~= nil and last ~= nil and first < last)
+  end)
+
+  it("marks the selected identity", function()
+    local state = { request = request() }
+    state.identity = state.request.identities[2]
+    local output = text(state)
+
+    assert.is_true(output:find("* other (uid 1001)", 1, true) ~= nil)
+    assert.is_true(output:find("  lenitain (uid 1000)", 1, true) ~= nil)
+  end)
+
+  it("renders attempts and pending requests", function()
+    local output = text({ request = request({ attempt = 2, pending = 1 }) })
+
+    assert.is_true(output:find("Attempt 2/3", 1, true) ~= nil)
+    assert.is_true(output:find("1 more request(s) waiting", 1, true) ~= nil)
+  end)
+
+  it("renders status and final state", function()
+    local output = text({
+      request = request(),
+      status = "Password:",
+      status_hl = "PolkitPrompt",
+      done = "Authenticated",
+      done_hl = "PolkitInfo",
+    })
+
+    assert.is_true(output:find("Password:", 1, true) ~= nil)
+    assert.is_true(output:find("Authenticated", 1, true) ~= nil)
+  end)
+
+  it("handles null process, action and details fields", function()
+    local output = text({
+      request = request({
+        action = vim.NIL,
+        details = vim.NIL,
+        caller = vim.NIL,
+        subject = nil,
+        identities = nil,
+      }),
+    })
+
+    assert.is_true(output:find("Authentication Required", 1, true) ~= nil)
+    assert.is_true(output:find("Authenticate as", 1, true) ~= nil)
+  end)
+
+  it("omits the pid when it is missing", function()
+    local output =
+      text({ request = request({ caller = { cmdline = { "pkexec" } }, subject = nil }) })
+
+    assert.is_true(output:find("Caller: pkexec", 1, true) ~= nil)
+    assert.is_true(output:find("Caller: pkexec (pid", 1, true) == nil)
+  end)
+
+  it("returns empty content when there is no request", function()
+    assert.are.same({ lines = {}, highlights = {} }, render.build({}))
+  end)
+
+  it("assigns a highlight to the title", function()
+    local model = render.build({ request = request() })
+
+    assert.are.same({ 0, "PolkitTitle" }, model.highlights[1])
+  end)
+end)
+
+describe("renderer", function()
+  local renderer
+  local previous_buf
+
+  before_each(function()
+    previous_buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_win_set_buf(0, previous_buf)
+    renderer = nil
+  end)
+
+  after_each(function()
+    if renderer then
+      renderer:close()
+    end
+    if vim.api.nvim_buf_is_valid(previous_buf) then
+      pcall(vim.api.nvim_win_set_buf, 0, previous_buf)
+      pcall(vim.api.nvim_buf_delete, previous_buf, { force = true })
+    end
+  end)
+
+  it("switches to a safe scratch buffer", function()
+    renderer = render.new()
+
+    assert.are.equal(renderer.buf, vim.api.nvim_get_current_buf())
+    assert.are.equal("nofile", vim.bo[renderer.buf].buftype)
+    assert.are.equal("wipe", vim.bo[renderer.buf].bufhidden)
+    assert.are.equal(false, vim.bo[renderer.buf].swapfile)
+    assert.are.equal(-1, vim.bo[renderer.buf].undolevels)
+    assert.are.equal(false, vim.bo[renderer.buf].modifiable)
+    assert.are.equal("polkit", vim.bo[renderer.buf].filetype)
+  end)
+
+  it("restores the previous buffer on close", function()
+    renderer = render.new()
+    renderer:close()
+
+    assert.are.equal(previous_buf, vim.api.nvim_get_current_buf())
+  end)
+
+  it("does not steal a window that no longer shows the request", function()
+    renderer = render.new()
+    local other_buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_win_set_buf(0, other_buf)
+
+    renderer:close()
+
+    assert.are.equal(other_buf, vim.api.nvim_get_current_buf())
+    vim.api.nvim_buf_delete(other_buf, { force = true })
+  end)
+
+  it("can be closed twice", function()
+    renderer = render.new()
+    renderer:close()
+    renderer:close()
+  end)
+
+  it("renders every final state", function()
+    renderer = render.new()
+    renderer:set_request(request())
+
+    renderer:set_done("success")
+    assert.is_true(buffer_text(renderer):find("Authenticated", 1, true) ~= nil)
+
+    renderer:set_done("failure")
+    assert.is_true(buffer_text(renderer):find("Authentication failed", 1, true) ~= nil)
+
+    renderer:set_done("cancelled", "cancelled")
+    assert.is_true(
+      buffer_text(renderer):find("Authentication cancelled: cancelled", 1, true) ~= nil
+    )
+
+    renderer:set_done("error", "socket closed")
+    assert.is_true(
+      buffer_text(renderer):find("Authentication error: socket closed", 1, true) ~= nil
+    )
+  end)
+
+  it("renders prompt, info and error status", function()
+    renderer = render.new()
+    renderer:set_request(request())
+
+    renderer:set_prompt("Password:")
+    assert.is_true(buffer_text(renderer):find("Password:", 1, true) ~= nil)
+
+    renderer:set_info("Waiting")
+    assert.is_true(buffer_text(renderer):find("Waiting", 1, true) ~= nil)
+
+    renderer:set_error("Authentication failure", 2, 3)
+    local output = buffer_text(renderer)
+    assert.is_true(output:find("Authentication failure", 1, true) ~= nil)
+    assert.is_true(output:find("Attempt 2/3", 1, true) ~= nil)
+  end)
+end)

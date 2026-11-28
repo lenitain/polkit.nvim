@@ -19,6 +19,14 @@ polkitd ──BeginAuthentication──▶ polkit-agentd ──▶ helper ──
                                   polkit.nvim
 ```
 
+## Requirements
+
+- Neovim 0.10 or newer.
+- A running `polkit-agentd` in the same login session.
+
+The plugin uses `vim.json`, `vim.base64` and `vim.uv`, which are available in
+Neovim 0.10 and newer.
+
 ## Install
 
 Install and start `polkit-agentd` first. Its UI command should point at
@@ -32,7 +40,7 @@ command = ["footclient", "--app-id=polkit-nvim", "polkit-nvim-ui"]
 
 Put `bin/polkit-nvim-ui` on `PATH`, or use its absolute path. The script starts a
 clean nvim with this repository on the runtime path and calls
-`require("polkit.ui.client").run()`.
+`require("polkit").run()`.
 
 The plugin itself needs no `setup()`:
 
@@ -44,6 +52,13 @@ The plugin itself needs no `setup()`:
 ```
 
 No plugin starts automatically; the daemon launches the UI per request.
+
+## Health
+
+`:checkhealth polkit` reports the Neovim version, the UI socket state and
+whether `polkit-nvim-ui` is on `PATH`. The socket check is only meaningful in a
+process started by the daemon; a normal editor session has no
+`POLKIT_AGENTD_SOCKET`.
 
 ## niri / foot
 
@@ -67,21 +82,36 @@ The request buffer shows:
 
 - polkit's localized message and the action id;
 - the raw `details` dictionary;
-- the caller and subject command lines, executable and parent chain, when the
-  daemon could read `/proc`;
+- the caller and subject command lines, falling back to `exe` or `comm`, when
+  the daemon could read `/proc`;
 - the offered identities and the current attempt (`attempt N/3`).
 
 The password is read with a small input loop:
 
 - `Enter` submits the line. An empty line is a valid empty response and is
   distinct from cancelling.
-- `Esc` and `Ctrl-C` cancel the request.
+- `Esc`, `Ctrl-C` and `Ctrl-D` cancel the request.
 - `Ctrl-U` clears the line; `Ctrl-W` deletes a word; backspace edits.
 - Secret prompts mask every character with `*`.
 
 A wrong password shows the PAM error and asks again, up to 3 attempts. The
 daemon does not cache passwords. The UI closes when the daemon sends `done` or
 `cancel_request`.
+
+### Highlights
+
+The buffer uses these groups. Override them in a colorscheme or with
+`vim.api.nvim_set_hl`.
+
+| Highlight      | Default      |
+| -------------- | ------------ |
+| `PolkitTitle`  | `Title`      |
+| `PolkitLabel`  | `Identifier` |
+| `PolkitValue`  | `Normal`     |
+| `PolkitError`  | `ErrorMsg`   |
+| `PolkitInfo`   | `MoreMsg`    |
+| `PolkitMuted`  | `Comment`    |
+| `PolkitPrompt` | `Question`   |
 
 ## Manual testing
 
@@ -144,13 +174,36 @@ The wire protocol is documented in the daemon repository at
 ## Development
 
 ```sh
-stylua --check lua plugin tests
+just check        # stylua --check . and the test suite
+just format       # rewrite files with stylua
+```
+
+Without `just`:
+
+```sh
+stylua --check .
 nvim --headless -u NONE -l tests/run.lua
 ```
 
-The tests cover protocol encoding, base64 round-trips and buffer rendering.
-Interactive input is exercised by the daemon repository's fake UI and e2e
-script.
+The tests start a fake daemon on a temporary Unix socket and run one full
+exchange in addition to protocol, input-editor, session and rendering checks.
+CI runs the suite on Neovim 0.10, 0.11, 0.12 and nightly, plus a separate StyLua
+job.
+
+The Lua modules are split by responsibility:
+
+```
+lua/polkit/init.lua          public run() entry point
+lua/polkit/protocol.lua      JSON and base64 codec
+lua/polkit/health.lua        :checkhealth polkit
+lua/polkit/ui/client.lua     socket transport and process lifetime
+lua/polkit/ui/session.lua    protocol state machine
+lua/polkit/ui/input.lua      line editor and keyboard loop
+lua/polkit/ui/render.lua     buffer model and presentation
+```
+
+Interactive input is still exercised by the daemon repository's fake UI and
+e2e script.
 
 ## License
 
