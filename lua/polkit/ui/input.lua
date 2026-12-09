@@ -93,16 +93,15 @@ end
 
 local INPUT_GROUP = "polkit_input"
 
----Start reading one line with normal and insert modes.
+---Start reading one line with insert and normal modes.
 ---
 ---The prompt is drawn through `on_change`, which receives the prompt and the
 ---current display. `on_done` receives the submitted value, or nil when the
 ---user cancels. This function returns before the user has typed anything.
 ---
----The UI stays in normal mode: `i` enters insert mode on the input line, Esc
----returns to normal mode, Enter submits and `q` cancels. Typed characters are
----recorded through `InsertCharPre` and kept in this module; the buffer only
----receives the prompt and the masked display.
+---The prompt starts in insert mode. `Enter` submits and `q` in normal mode
+---cancels. Typed characters are recorded through `InsertCharPre` and kept in
+---this module; the buffer only receives the prompt and the masked display.
 ---@param prompt string
 ---@param secret boolean
 ---@param on_done fun(value: string?)
@@ -195,9 +194,6 @@ function M.read(prompt, secret, on_done, on_change)
   map("n", "q", function()
     finish(nil)
   end)
-  map("n", "<Esc>", function()
-    finish(nil)
-  end)
 
   map("i", "<CR>", function()
     finish(editor:value())
@@ -217,8 +213,8 @@ function M.read(prompt, secret, on_done, on_change)
   map("i", "<Tab>", function() end)
   map("i", "<Del>", function() end)
 
-  vim.cmd("stopinsert")
   draw()
+  vim.cmd("startinsert")
 end
 
 M.LineEditor = LineEditor

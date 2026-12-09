@@ -44,4 +44,23 @@ describe("input.read", function()
 
     assert.is_true(cancelled)
   end)
+
+  it("keeps Esc as a mode switch and cancels only through q", function()
+    local cancelled = false
+    input.read("Password: ", true, function(result)
+      cancelled = result == nil
+    end)
+
+    local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
+    vim.api.nvim_feedkeys("iabc", "xt", false)
+    vim.api.nvim_feedkeys(esc, "xt", false)
+    assert.are.equal("n", vim.api.nvim_get_mode().mode)
+    assert.are.equal(false, cancelled)
+
+    vim.api.nvim_feedkeys(esc, "xt", false)
+    assert.are.equal(false, cancelled)
+
+    vim.api.nvim_feedkeys("q", "xt", false)
+    assert.are.equal(true, cancelled)
+  end)
 end)

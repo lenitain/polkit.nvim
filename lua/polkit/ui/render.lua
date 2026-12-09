@@ -338,7 +338,7 @@ function M.build(state)
     push(state.input, "PolkitPrompt")
     input_line = #lines
     push("")
-    push("i insert · Enter submit · Esc normal · q cancel", "PolkitPrompt")
+    push("Enter submit · q cancel", "PolkitPrompt")
   end
 
   return { lines = lines, highlights = highlights, input_line = input_line }

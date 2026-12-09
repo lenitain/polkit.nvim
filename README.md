@@ -191,15 +191,12 @@ The request buffer shows:
   the daemon could read `/proc`;
 - the offered identities and the current attempt (`attempt N/3`).
 
-The prompt is an input line in the request buffer. The UI stays in normal mode;
-`i` enters insert mode on the input line and `Esc` returns to normal mode. The
-normal mode indicator shows the current state.
+The prompt is an input line in the request buffer. The UI starts in insert
+mode.
 
-- `i` enters insert mode on the input line.
 - `Enter` submits the line. An empty line is a valid empty response and is
   distinct from cancelling.
-- `Esc` in insert mode returns to normal mode; `Esc` or `q` in normal mode
-  cancels the request.
+- `q` in normal mode cancels the request.
 - `Ctrl-U` clears the line; `Ctrl-W` deletes a word; backspace edits.
 - Secret prompts mask every character with `*`; typed characters are recorded
   outside the buffer and never inserted into it.
