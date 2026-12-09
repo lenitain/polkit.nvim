@@ -8,6 +8,5 @@ if ! command -v nvim >/dev/null 2>&1; then
   exit 127
 fi
 
-POLKIT_NVIM_ROOT="$root" exec nvim --clean \
-  --cmd 'lua vim.opt.runtimepath:prepend(vim.env.POLKIT_NVIM_ROOT)' \
-  -c 'lua require("polkit").run()'
+POLKIT_NVIM_ROOT="$root" exec nvim \
+  -c 'lua vim.opt.runtimepath:prepend(vim.env.POLKIT_NVIM_ROOT); require("polkit").run()'

@@ -67,10 +67,14 @@ local function fake_renderer()
     table.insert(self.events, "done")
   end
 
-  function renderer:set_prompt(text)
-    self.status = text
-    self.status_hl = "PolkitPrompt"
-    table.insert(self.events, "prompt")
+  function renderer:clear_input()
+    self.input = nil
+    table.insert(self.events, "clear_input")
+  end
+
+  function renderer:set_input(text)
+    self.input = text
+    table.insert(self.events, "input")
   end
 
   return renderer
@@ -91,9 +95,12 @@ local function harness(read_input)
     send = function(message)
       table.insert(state.sent, message)
     end,
-    read_input = function(prompt, secret)
+    read_input = function(prompt, secret, on_done, on_change)
       table.insert(state.prompts, { prompt = prompt, secret = secret })
-      return read_input(prompt, secret)
+      if on_change then
+        on_change(prompt)
+      end
+      on_done(read_input(prompt, secret))
     end,
     cancel = function(id)
       table.insert(state.cancelled, id)

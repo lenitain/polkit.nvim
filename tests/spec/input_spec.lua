@@ -80,6 +80,12 @@ describe("line editor", function()
     assert.are.equal("", editor:value())
   end)
 
+  it("ignores special keys that are not handled", function()
+    local editor = input.new(false)
+    assert.are.equal("ignore", editor:feed("\128kD"))
+    assert.are.equal("", editor:value())
+  end)
+
   it("splits pasted runs into characters", function()
     local editor = input.new(false)
     assert.are.equal("edit", editor:feed("ab你"))

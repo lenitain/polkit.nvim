@@ -64,6 +64,12 @@ function LineEditor:feed(char)
     return "ignore"
   end
 
+  -- Special keys are encoded with a leading K_SPECIAL byte. Backspace is
+  -- normalized before it reaches the editor; other special keys are ignored.
+  if char:sub(1, 1) == "\128" then
+    return "ignore"
+  end
+
   if char:byte() and char:byte() >= 32 then
     append(self, char)
     return "edit"
@@ -85,46 +91,134 @@ function LineEditor:display()
   return self:value()
 end
 
-local function clear_prompt()
-  vim.api.nvim_echo({ { "" } }, false, {})
-end
+local INPUT_GROUP = "polkit_input"
 
----Read one line with the terminal key loop used by the request buffer.
+---Start reading one line with normal and insert modes.
 ---
----Returns nil when the user cancels. An empty string is a submitted empty
----response and must stay distinct from cancellation.
+---The prompt is drawn through `on_change`, which receives the prompt and the
+---current display. `on_done` receives the submitted value, or nil when the
+---user cancels. This function returns before the user has typed anything.
+---
+---The UI stays in normal mode: `i` enters insert mode on the input line, Esc
+---returns to normal mode, Enter submits and `q` cancels. Typed characters are
+---recorded through `InsertCharPre` and kept in this module; the buffer only
+---receives the prompt and the masked display.
 ---@param prompt string
 ---@param secret boolean
----@return string?
-function M.read(prompt, secret)
+---@param on_done fun(value: string?)
+---@param on_change fun(text: string)?
+function M.read(prompt, secret, on_done, on_change)
   local editor = M.new(secret)
+  local buf = vim.api.nvim_get_current_buf()
+  local finished = false
+  local draw_scheduled = false
 
   local function draw()
-    vim.api.nvim_echo({ { prompt .. editor:display(), "Question" } }, false, {})
-    vim.cmd("redraw")
+    draw_scheduled = false
+    if on_change then
+      on_change(prompt .. editor:display())
+    end
   end
 
-  draw()
-  while true do
-    local ok, char = pcall(vim.fn.getcharstr)
-    if not ok then
-      clear_prompt()
-      return nil
+  local function schedule_draw()
+    if draw_scheduled or not on_change then
+      return
     end
+    draw_scheduled = true
+    vim.schedule(draw)
+  end
 
-    local action = editor:feed(char)
-    if action == "submit" then
-      clear_prompt()
-      return editor:value()
-    end
-    if action == "cancel" then
-      clear_prompt()
-      return nil
-    end
-    if action == "edit" then
+  local function edit(key)
+    if editor:feed(key) == "edit" then
       draw()
     end
   end
+
+  local group = vim.api.nvim_create_augroup(INPUT_GROUP, { clear = true })
+  local mappings = {}
+
+  ---@param mode string
+  ---@param lhs string
+  ---@param rhs fun()
+  local function map(mode, lhs, rhs)
+    vim.keymap.set(mode, lhs, rhs, { buffer = buf, nowait = true })
+    mappings[#mappings + 1] = { mode, lhs }
+  end
+
+  local function focus_input()
+    if on_change then
+      on_change(prompt .. editor:display())
+    end
+  end
+
+  ---@param value string?
+  local function finish(value)
+    if finished then
+      return
+    end
+    finished = true
+
+    pcall(vim.api.nvim_del_augroup_by_name, INPUT_GROUP)
+    for _, mapping in ipairs(mappings) do
+      pcall(vim.keymap.del, mapping[1], mapping[2], { buffer = buf })
+    end
+
+    vim.cmd("stopinsert")
+    on_done(value)
+  end
+
+  vim.api.nvim_create_autocmd("InsertCharPre", {
+    group = group,
+    buffer = buf,
+    callback = function()
+      local char = vim.v.char
+      vim.v.char = ""
+      if editor:feed(char) == "edit" then
+        schedule_draw()
+      end
+    end,
+  })
+
+  for _, lhs in ipairs({ "i", "a", "I", "A" }) do
+    map("n", lhs, function()
+      focus_input()
+      vim.cmd("startinsert")
+    end)
+  end
+
+  map("n", "<CR>", function()
+    finish(editor:value())
+  end)
+  map("n", "<NL>", function()
+    finish(editor:value())
+  end)
+  map("n", "q", function()
+    finish(nil)
+  end)
+  map("n", "<Esc>", function()
+    finish(nil)
+  end)
+
+  map("i", "<CR>", function()
+    finish(editor:value())
+  end)
+  map("i", "<NL>", function()
+    finish(editor:value())
+  end)
+  map("i", "<BS>", function()
+    edit("\127")
+  end)
+  map("i", "<C-U>", function()
+    edit("\21")
+  end)
+  map("i", "<C-W>", function()
+    edit("\23")
+  end)
+  map("i", "<Tab>", function() end)
+  map("i", "<Del>", function() end)
+
+  vim.cmd("stopinsert")
+  draw()
 end
 
 M.LineEditor = LineEditor

@@ -25,10 +25,12 @@ end
 ---@field status_hl string?
 ---@field done string?
 ---@field done_hl string?
+---@field input string?
 
 ---@class polkit.RenderModel
 ---@field lines string[]
 ---@field highlights table<integer, table>
+---@field input_line integer?
 
 ---@param value any
 ---@return boolean
@@ -153,10 +155,16 @@ function M.build(state)
     push(state.done, state.done_hl or "PolkitInfo")
   end
 
-  push("")
-  push("Enter submit · Esc cancel", "PolkitPrompt")
+  local input_line
+  if state.input then
+    push("")
+    push(state.input, "PolkitPrompt")
+    input_line = #lines
+    push("")
+    push("i insert · Enter submit · Esc normal · q cancel", "PolkitPrompt")
+  end
 
-  return { lines = lines, highlights = highlights }
+  return { lines = lines, highlights = highlights, input_line = input_line }
 end
 
 ---@class polkit.Renderer : polkit.RenderState
@@ -193,6 +201,7 @@ function M.new()
     identity = nil,
     done = nil,
     done_hl = nil,
+    input = nil,
   }, Renderer)
 end
 
@@ -207,6 +216,11 @@ function Renderer:render()
   for _, highlight in ipairs(model.highlights) do
     vim.api.nvim_buf_add_highlight(self.buf, ns, highlight[2], highlight[1], 0, -1)
   end
+
+  if model.input_line and vim.api.nvim_win_is_valid(self.win) then
+    local text = model.lines[model.input_line] or ""
+    pcall(vim.api.nvim_win_set_cursor, self.win, { model.input_line, #text })
+  end
 end
 
 ---@param request table
@@ -215,6 +229,7 @@ function Renderer:set_request(request)
   self.identity = nil
   self.status = nil
   self.done = nil
+  self.input = nil
   self:render()
 end
 
@@ -255,16 +270,22 @@ function Renderer:set_done(result, message)
   }
   self.done = labels[result] or tostring(result or "unknown")
   self.done_hl = result == "success" and "PolkitInfo" or "PolkitError"
+  self.input = nil
   if message and message ~= vim.NIL and message ~= "" then
     self.done = self.done .. ": " .. message
   end
   self:render()
 end
 
+---Show the prompt and the current input display as the last line.
 ---@param text string
-function Renderer:set_prompt(text)
-  self.status = text
-  self.status_hl = "PolkitPrompt"
+function Renderer:set_input(text)
+  self.input = text
+  self:render()
+end
+
+function Renderer:clear_input()
+  self.input = nil
   self:render()
 end
 

@@ -5,7 +5,7 @@ local M = {}
 ---@class polkit.SessionDeps
 ---@field render polkit.Renderer
 ---@field send fun(message: table)
----@field read_input fun(prompt: string, secret: boolean): string?
+---@field read_input fun(prompt: string, secret: boolean, on_done: fun(value: string?), on_change: fun(text: string)?)
 ---@field cancel fun(id: string)
 ---@field finish fun()
 
@@ -37,8 +37,18 @@ function Session:_auth_request(message)
   end
 
   local identity = identities[1]
-  if #identities > 1 then
-    local choice = self.deps.read_input("Authenticate as [1]: ", false)
+  if #identities == 1 then
+    render:set_identity(identity)
+    self.deps.send({
+      type = "select_identity",
+      id = message.id,
+      uid = identity.uid,
+    })
+    return
+  end
+
+  self.deps.read_input("Authenticate as [1]: ", false, function(choice)
+    render:clear_input()
     if choice == nil then
       self.deps.cancel(message.id)
       return
@@ -49,33 +59,38 @@ function Session:_auth_request(message)
       index = 1
     end
     identity = identities[index]
-  end
 
-  render:set_identity(identity)
-  self.deps.send({
-    type = "select_identity",
-    id = message.id,
-    uid = identity.uid,
-  })
+    render:set_identity(identity)
+    self.deps.send({
+      type = "select_identity",
+      id = message.id,
+      uid = identity.uid,
+    })
+  end, function(text)
+    render:set_input(text)
+  end)
 end
 
 ---@param message table
 function Session:_prompt(message)
   local render = self.deps.render
-  render:set_prompt(message.text)
 
-  local value = self.deps.read_input(message.text, not message.echo)
-  if value == nil then
-    self.deps.cancel(message.id)
-    return
-  end
+  self.deps.read_input(message.text, not message.echo, function(value)
+    render:clear_input()
+    if value == nil then
+      self.deps.cancel(message.id)
+      return
+    end
 
-  self.deps.send({
-    type = "respond",
-    id = message.id,
-    value = protocol.encode_secret(value),
-  })
-  render:set_info("Waiting for authentication…")
+    self.deps.send({
+      type = "respond",
+      id = message.id,
+      value = protocol.encode_secret(value),
+    })
+    render:set_info("Waiting for authentication…")
+  end, function(text)
+    render:set_input(text)
+  end)
 end
 
 ---Handle one decoded daemon message.

@@ -132,9 +132,12 @@ describe("client", function()
     local running = client.run({
       socket_path = path,
       exit = false,
-      read_input = function(prompt, secret)
+      read_input = function(prompt, secret, on_done, on_change)
         table.insert(prompts, { prompt = prompt, secret = secret })
-        return "hunter2"
+        if on_change then
+          on_change(prompt)
+        end
+        on_done("hunter2")
       end,
     })
     assert.is_true(running)

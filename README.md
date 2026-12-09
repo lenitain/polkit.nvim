@@ -35,12 +35,16 @@ Install and start `polkit-agentd` first. Its UI command should point at
 ```toml
 # ~/.config/polkit-agentd/config.toml
 [ui]
-command = ["footclient", "--app-id=polkit-nvim", "polkit-nvim-ui"]
+command = ["<terminal>", "polkit-nvim-ui"]
 ```
 
-Put `bin/polkit-nvim-ui` on `PATH`, or use its absolute path. The script starts a
-clean nvim with this repository on the runtime path and calls
-`require("polkit").run()`.
+The daemon starts the command without a terminal, and `polkit-nvim-ui` runs
+Neovim, so `<terminal>` is the command that runs a program in a new terminal
+window. The UI process must inherit `POLKIT_AGENTD_SOCKET` from the daemon; a
+terminal client that reuses a server's environment needs its own option to pass
+the client environment through. Put `bin/polkit-nvim-ui` on `PATH`, or use its
+absolute path. The script starts nvim with your configuration, prepends this
+repository to `runtimepath`, and calls `require("polkit").run()`.
 
 The plugin itself needs no `setup()`:
 
@@ -60,21 +64,12 @@ whether `polkit-nvim-ui` is on `PATH`. The socket check is only meaningful in a
 process started by the daemon; a normal editor session has no
 `POLKIT_AGENTD_SOCKET`.
 
-## niri / foot
+## Window
 
-`footclient --app-id=polkit-nvim` creates a separate terminal window. A niri
-rule can float and center it:
-
-```kdl
-window-rule {
-    match app-id=r#"^polkit[\w-]*$"#
-    open-floating true
-    open-maximized-to-edges false
-    default-column-width {}
-}
-```
-
-The same pattern works with any terminal that accepts an app-id or class.
+The daemon starts `polkit-nvim-ui` once per request, and the UI exits when the
+request ends. Window placement is a compositor setting; the daemon and the
+plugin do not require a window rule. If the terminal can set a dedicated app id
+or class, compositor rules can use it to float or center the prompt.
 
 ## UI
 
@@ -86,13 +81,18 @@ The request buffer shows:
   the daemon could read `/proc`;
 - the offered identities and the current attempt (`attempt N/3`).
 
-The password is read with a small input loop:
+The prompt is an input line in the request buffer. The UI stays in normal mode;
+`i` enters insert mode on the input line and `Esc` returns to normal mode. The
+normal mode indicator shows the current state.
 
+- `i` enters insert mode on the input line.
 - `Enter` submits the line. An empty line is a valid empty response and is
   distinct from cancelling.
-- `Esc`, `Ctrl-C` and `Ctrl-D` cancel the request.
+- `Esc` in insert mode returns to normal mode; `Esc` or `q` in normal mode
+  cancels the request.
 - `Ctrl-U` clears the line; `Ctrl-W` deletes a word; backspace edits.
-- Secret prompts mask every character with `*`.
+- Secret prompts mask every character with `*`; typed characters are recorded
+  outside the buffer and never inserted into it.
 
 A wrong password shows the PAM error and asks again, up to 3 attempts. The
 daemon does not cache passwords. The UI closes when the daemon sends `done` or
@@ -156,20 +156,19 @@ The wire protocol is documented in the daemon repository at
   and never written to a file, swap file, register, history or log.
 - The request buffer is a `nofile` scratch buffer with `swapfile=false`,
   `undolevels=-1` and `bufhidden=wipe`.
-- The input loop masks secret characters; it does not use `inputsecret()`
-  because that cannot distinguish an empty response from cancellation.
+- Typed characters are intercepted with `InsertCharPre`; secrets are only
+  rendered as `*` and never inserted into the buffer. The UI does not use
+  `inputsecret()` because that cannot distinguish an empty response from
+  cancellation.
 
 ## Limitations
 
 - One request at a time; the daemon serializes requests.
 - Changing identity after the first prompt is not implemented.
-- The input loop is intentionally small and handles the common keys; exotic
-  terminal key sequences are ignored.
+- The input reader is intentionally small and handles the common keys; exotic
+  key sequences are ignored.
 - Action descriptions are not fetched; the UI shows the message, action id and
   details supplied by polkitd.
-- A blocking input loop means a daemon `cancel_request` is noticed after the
-  current line is submitted; the daemon's close grace period then terminates
-  the UI process.
 
 ## Development
 

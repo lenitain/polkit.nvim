@@ -99,6 +99,13 @@ describe("render model", function()
     assert.is_true(output:find("Authenticated", 1, true) ~= nil)
   end)
 
+  it("renders the input line and returns its index", function()
+    local model = render.build({ request = request(), input = "Password: **" })
+
+    assert.are.equal("Password: **", model.lines[model.input_line])
+    assert.is_true(model.input_line > 1)
+  end)
+
   it("handles null process, action and details fields", function()
     local output = text({
       request = request({
@@ -195,7 +202,6 @@ describe("renderer", function()
 
     renderer:set_done("success")
     assert.is_true(buffer_text(renderer):find("Authenticated", 1, true) ~= nil)
-
     renderer:set_done("failure")
     assert.is_true(buffer_text(renderer):find("Authentication failed", 1, true) ~= nil)
 
@@ -214,7 +220,7 @@ describe("renderer", function()
     renderer = render.new()
     renderer:set_request(request())
 
-    renderer:set_prompt("Password:")
+    renderer:set_input("Password:")
     assert.is_true(buffer_text(renderer):find("Password:", 1, true) ~= nil)
 
     renderer:set_info("Waiting")
@@ -224,5 +230,16 @@ describe("renderer", function()
     local output = buffer_text(renderer)
     assert.is_true(output:find("Authentication failure", 1, true) ~= nil)
     assert.is_true(output:find("Attempt 2/3", 1, true) ~= nil)
+  end)
+
+  it("puts the cursor on the input line", function()
+    renderer = render.new()
+    renderer:set_request(request())
+    renderer:set_input("Password: **")
+
+    assert.are.equal("Password: **", vim.api.nvim_get_current_line())
+
+    renderer:clear_input()
+    assert.is_true(buffer_text(renderer):find("Password: **", 1, true) == nil)
   end)
 end)
