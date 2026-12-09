@@ -2,6 +2,8 @@ local M = {}
 
 M.VERSION = 1
 
+local DECODE_OPTIONS = { luanil = { object = true, array = true } }
+
 ---Encode one protocol message as a JSON line body.
 ---@param message table
 ---@return string
@@ -17,7 +19,7 @@ end
 ---@param line string
 ---@return table
 function M.decode(line)
-  return vim.json.decode(line, { luanil = { object = true, array = true } })
+  return vim.json.decode(line, DECODE_OPTIONS)
 end
 
 ---Encode arbitrary bytes for the `respond` message.

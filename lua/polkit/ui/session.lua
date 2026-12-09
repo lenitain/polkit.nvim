@@ -60,6 +60,7 @@ function Session:_auth_request(message)
   self:_hook("on_request", message)
 
   local identities = message.identities or {}
+  local id = message.id
   if #identities == 0 then
     self:_finish("error", "the daemon offered no identities")
     return
@@ -70,7 +71,7 @@ function Session:_auth_request(message)
     render:set_identity(identity)
     self.deps.send({
       type = "select_identity",
-      id = message.id,
+      id = id,
       uid = identity.uid,
     })
     return
@@ -80,7 +81,7 @@ function Session:_auth_request(message)
     render:clear_input()
     if choice == nil then
       self:_hook("on_done", "cancelled", "the user cancelled authentication")
-      self.deps.cancel(message.id)
+      self.deps.cancel(id)
       return
     end
 
@@ -93,7 +94,7 @@ function Session:_auth_request(message)
     render:set_identity(identity)
     self.deps.send({
       type = "select_identity",
-      id = message.id,
+      id = id,
       uid = identity.uid,
     })
   end, function(text)
@@ -110,17 +111,19 @@ function Session:_prompt(message)
   end
   self:_hook("on_prompt", message)
 
-  self.deps.read_input(message.text, not message.echo, function(value)
+  local id = message.id
+  local secret = not message.echo
+  self.deps.read_input(message.text, secret, function(value)
     render:clear_input()
     if value == nil then
       self:_hook("on_done", "cancelled", "the user cancelled authentication")
-      self.deps.cancel(message.id)
+      self.deps.cancel(id)
       return
     end
 
     self.deps.send({
       type = "respond",
-      id = message.id,
+      id = id,
       value = protocol.encode_secret(value),
     })
     render:set_info("Waiting for authentication…")

@@ -231,6 +231,22 @@ describe("renderer", function()
     assert.are.equal("polkit", vim.bo[renderer.buf].filetype)
   end)
 
+  it("does not run user autocommands for the scratch buffer", function()
+    local group = vim.api.nvim_create_augroup("polkit-renderer-events", { clear = true })
+    local fired = {}
+    vim.api.nvim_create_autocmd({ "BufAdd", "BufNew", "BufEnter", "BufWinEnter", "FileType" }, {
+      group = group,
+      callback = function(args)
+        fired[#fired + 1] = args.event
+      end,
+    })
+
+    renderer = render.new()
+    vim.api.nvim_del_augroup_by_id(group)
+
+    assert.are.same({}, fired)
+  end)
+
   it("restores the previous buffer on close", function()
     renderer = render.new()
     renderer:close()
@@ -273,6 +289,38 @@ describe("renderer", function()
     assert.is_true(
       buffer_text(renderer):find("Authentication error: socket closed", 1, true) ~= nil
     )
+  end)
+
+  it("projects the request onto the fields that can be displayed", function()
+    renderer = render.new({ show_request_id = true, show_cwd = true, show_parents = true })
+    renderer:set_request(request({
+      caller = {
+        pid = 1234,
+        comm = "pkexec",
+        cmdline = { "pkexec", "true" },
+        exe = "/usr/bin/pkexec",
+        cwd = "/tmp",
+        parents = {
+          { pid = 1, comm = "systemd", cmdline = { "systemd" }, exe = "/usr/lib/systemd" },
+        },
+      },
+    }))
+
+    assert.are.equal("1-1", renderer.request.id)
+    assert.is_nil(renderer.request.type)
+    assert.are.same({ "pkexec true" }, renderer.request.caller.cmdline)
+    assert.is_nil(renderer.request.caller.exe)
+    assert.is_nil(renderer.request.caller.comm)
+    assert.are.equal("/tmp", renderer.request.caller.cwd)
+    assert.are.same({ "systemd" }, renderer.request.caller.parents[1].cmdline)
+    assert.is_nil(renderer.request.caller.parents[1].exe)
+    assert.is_nil(renderer.request.identities[1].kind)
+
+    local output = buffer_text(renderer)
+    assert.is_true(output:find("Request: 1-1", 1, true) ~= nil)
+    assert.is_true(output:find("Caller: pkexec true (pid 1234)", 1, true) ~= nil)
+    assert.is_true(output:find("cwd: /tmp", 1, true) ~= nil)
+    assert.is_true(output:find("parent: systemd (pid 1)", 1, true) ~= nil)
   end)
 
   it("renders prompt, info and error status", function()

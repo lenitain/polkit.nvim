@@ -25,14 +25,9 @@ local function is_null(value)
   return value == nil or value == vim.NIL
 end
 
----@param info table?
----@return string?
-local function command_line(info)
-  if is_null(info) then
-    return nil
-  end
-  ---@cast info table
-
+---@param info table
+---@return string
+local function command_text(info)
   local cmdline = info.cmdline
   if is_null(cmdline) then
     cmdline = {}
@@ -43,7 +38,18 @@ local function command_line(info)
   if text == "" then
     text = info.exe or info.comm or "?"
   end
+  return text
+end
 
+---@param info table?
+---@return string?
+local function command_line(info)
+  if is_null(info) then
+    return nil
+  end
+  ---@cast info table
+
+  local text = command_text(info)
   local pid = info.pid
   if is_null(pid) then
     return text
@@ -66,31 +72,140 @@ end
 ---@param label string
 ---@param info table?
 ---@param display polkit.Config
----@return table[]
-local function process_lines(label, info, display)
-  local result = {}
+---@param push fun(text: string, hl: string)
+local function process_lines(label, info, display, push)
   local text = command_line(info)
   if not text then
-    return result
+    return
   end
   ---@cast info table
 
-  result[#result + 1] = { label .. ": " .. text, "PolkitMuted" }
+  push(label .. ": " .. text, "PolkitMuted")
 
   if display.show_cwd and type(info.cwd) == "string" and info.cwd ~= "" then
-    result[#result + 1] = { "  cwd: " .. info.cwd, "PolkitMuted" }
+    push("  cwd: " .. info.cwd, "PolkitMuted")
   end
 
   if display.show_parents and type(info.parents) == "table" then
     for _, parent in ipairs(info.parents) do
       local parent_text = command_line(parent)
       if parent_text then
-        result[#result + 1] = { "  parent: " .. parent_text, "PolkitMuted" }
+        push("  parent: " .. parent_text, "PolkitMuted")
       end
     end
   end
+end
 
-  return result
+---Keep only the process fields that `process_lines` can read. The joined
+---command text replaces the cmdline array, so a later render does not join it
+---again and the decoded parent chain can be released.
+---@param info table?
+---@param display polkit.Config
+---@return table?
+local function compact_process(info, display)
+  if is_null(info) or type(info) ~= "table" then
+    return nil
+  end
+
+  local compact = { cmdline = { command_text(info) } }
+  local pid = info.pid
+  if not is_null(pid) then
+    compact.pid = pid
+  end
+
+  if display.show_cwd and type(info.cwd) == "string" and info.cwd ~= "" then
+    compact.cwd = info.cwd
+  end
+
+  if display.show_parents and type(info.parents) == "table" then
+    local parents = {}
+    for _, parent in ipairs(info.parents) do
+      if not is_null(parent) and type(parent) == "table" then
+        local item = { cmdline = { command_text(parent) } }
+        if not is_null(parent.pid) then
+          item.pid = parent.pid
+        end
+        parents[#parents + 1] = item
+      end
+    end
+    if #parents > 0 then
+      compact.parents = parents
+    end
+  end
+
+  return compact
+end
+
+---Project a decoded auth request onto the fields the configured display can
+---read. `M.build` produces the same model from the projection; the unused
+---action fields and the caller/subject trees become collectible.
+---@param request table?
+---@param display polkit.Config
+---@return table?
+local function compact_request(request, display)
+  if type(request) ~= "table" then
+    return nil
+  end
+
+  local compact = {}
+
+  if display.show_request_id and not is_null(request.id) then
+    compact.id = request.id
+  end
+
+  local action = request.action
+  if type(action) == "table" then
+    local projected = {}
+    if display.show_message ~= false and not is_null(action.message) then
+      projected.message = action.message
+    end
+    if display.show_action_id ~= false and not is_null(action.id) then
+      projected.id = action.id
+    end
+    if next(projected) then
+      compact.action = projected
+    end
+  end
+
+  if display.show_caller ~= false then
+    compact.caller = compact_process(request.caller, display)
+  end
+  if display.show_subject ~= false then
+    compact.subject = compact_process(request.subject, display)
+  end
+
+  if display.show_details ~= false and type(request.details) == "table" then
+    compact.details = request.details
+  end
+
+  if display.show_identities ~= false and type(request.identities) == "table" then
+    local identities = {}
+    for index, identity in ipairs(request.identities) do
+      if type(identity) == "table" then
+        local item = { uid = identity.uid }
+        if not is_null(identity.username) then
+          item.username = identity.username
+        end
+        if display.show_identity_kind and not is_null(identity.kind) then
+          item.kind = identity.kind
+        end
+        identities[index] = item
+      end
+    end
+    compact.identities = identities
+  end
+
+  if not is_null(request.attempt) then
+    compact.attempt = request.attempt
+  end
+  if not is_null(request.max_attempts) then
+    compact.max_attempts = request.max_attempts
+  end
+  if not is_null(request.pending) then
+    compact.pending = request.pending
+  end
+
+  return compact
 end
 
 ---Build the buffer content for one renderer state.
@@ -154,18 +269,22 @@ function M.build(state)
     end
   end
 
-  local process = {}
+  local process_started = false
+  ---@param text string
+  ---@param hl string
+  local function push_process(text, hl)
+    if not process_started then
+      begin_block()
+      process_started = true
+    end
+    push(text, hl)
+  end
+
   if display.show_caller ~= false then
-    vim.list_extend(process, process_lines("Caller", request.caller, display))
+    process_lines("Caller", request.caller, display, push_process)
   end
   if display.show_subject ~= false then
-    vim.list_extend(process, process_lines("Subject", request.subject, display))
-  end
-  if #process > 0 then
-    begin_block()
-    for _, item in ipairs(process) do
-      push(item[1], item[2])
-    end
+    process_lines("Subject", request.subject, display, push_process)
   end
 
   local details = is_null(request.details) and {} or request.details
@@ -278,7 +397,9 @@ end
 
 ---@param request table
 function Renderer:set_request(request)
-  self.request = request
+  -- Keep only the projected fields. The decoded daemon message can be
+  -- collected while the dialog is still open.
+  self.request = compact_request(request, self.display)
   self.identity = nil
   self.status = nil
   self.done = nil
@@ -304,7 +425,11 @@ end
 
 ---@param identity table
 function Renderer:set_identity(identity)
-  self.identity = identity
+  if type(identity) == "table" then
+    self.identity = { uid = identity.uid }
+  else
+    self.identity = nil
+  end
   self:render()
 end
 
