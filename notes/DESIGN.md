@@ -96,10 +96,10 @@ Reasons:
 
 ### UI lifecycle
 
-The daemon starts a UI process for each request. The default command is
-`polkit-nvim-ui`, the launcher of the reference frontend. The launcher starts
-nvim with the user's configuration, prepends the frontend repository to
-`runtimepath`, and calls `require("polkit").run()`. The configured command is
+The daemon starts a UI process for each request. The reference command starts
+nvim with the user's configuration and calls `require("lazy").load({ plugins =
+{ "polkit.nvim" } })` followed by `require("polkit").run()`. The plugin is
+installed and loaded by the user's package manager. The configured command is
 responsible for giving the UI a window; because the reference frontend runs
 Neovim, that means a terminal or another wrapper. This matches the `git commit`
 editor pattern: the request gets a dedicated nvim window with the relevant
@@ -193,6 +193,14 @@ startup path is the supported default.
 - Registration conflict ("an authentication agent already exists"): log and
   retry every 30 seconds. The user must stop the old agent.
 
+## Module boundaries
+
+`lua/polkit/init.lua` is the public API. `config` and `validate` are data and
+protocol modules. `ui/buffer`, `ui/highlights`, `ui/input`, `ui/render`,
+`ui/session` and `ui/transport` are UI primitives. `ui/client` is the controller
+that wires them together; `ui/init.lua` is the internal namespace for the
+primitives.
+
 ## Repository layout
 
 ```
@@ -218,19 +226,25 @@ polkit-agentd/
 
 ```
 polkit.nvim/
-  lua/polkit/init.lua         public run() entry point
-  lua/polkit/protocol.lua     JSON/base64 helpers
-  lua/polkit/health.lua       :checkhealth polkit
-  lua/polkit/ui/client.lua    socket loop and process lifetime
-  lua/polkit/ui/session.lua   protocol state machine
-  lua/polkit/ui/input.lua     line editor and keyboard loop
-  lua/polkit/ui/render.lua    scratch buffer rendering
-  plugin/polkit.lua           :PolkitUI
-  bin/polkit-nvim-ui          launcher used by the daemon
-  tests/run.lua               test runner
-  tests/spec/                 protocol, input, session, render and client specs
-  tests/harness.lua           dependency-free describe/it harness
-  tests/assert.lua            assertions used by the specs
+  lua/polkit/init.lua           public run()/setup() entry point
+  lua/polkit/config.lua         display config, hooks and validation
+  lua/polkit/protocol.lua       JSON/base64 helpers
+  lua/polkit/validate.lua       daemon message validation
+  lua/polkit/health.lua         :checkhealth polkit
+  lua/polkit/ui/init.lua        internal UI namespace
+  lua/polkit/ui/buffer.lua      scratch buffer lifecycle
+  lua/polkit/ui/highlights.lua  highlight groups and namespace
+  lua/polkit/ui/input.lua       line editor and keyboard loop
+  lua/polkit/ui/render.lua      presentation model and renderer
+  lua/polkit/ui/session.lua     protocol state machine and hooks
+  lua/polkit/ui/transport.lua   Unix socket framing and writes
+  lua/polkit/ui/client.lua      controller: connect, session, lifecycle
+  plugin/polkit.lua             :PolkitUI
+  tests/run.lua                 test runner
+  tests/spec/                   config, validate, protocol, input, render,
+                                session, client and input.read specs
+  tests/harness.lua             dependency-free describe/it harness
+  tests/assert.lua              assertions used by the specs
 ```
 
 ## Phases

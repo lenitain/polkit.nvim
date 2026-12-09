@@ -29,47 +29,157 @@ Neovim 0.10 and newer.
 
 ## Install
 
-Install and start `polkit-agentd` first. Its UI command should point at
-`bin/polkit-nvim-ui`:
-
-```toml
-# ~/.config/polkit-agentd/config.toml
-[ui]
-command = ["<terminal>", "polkit-nvim-ui"]
-```
-
-The daemon starts the command without a terminal, and `polkit-nvim-ui` runs
-Neovim, so `<terminal>` is the command that runs a program in a new terminal
-window. The UI process must inherit `POLKIT_AGENTD_SOCKET` from the daemon; a
-terminal client that reuses a server's environment needs its own option to pass
-the client environment through. Put `bin/polkit-nvim-ui` on `PATH`, or use its
-absolute path. The script starts nvim with your configuration, prepends this
-repository to `runtimepath`, and calls `require("polkit").run()`.
-
-The plugin itself needs no `setup()`:
+Install and start `polkit-agentd` first. Install this plugin with your Neovim
+plugin manager:
 
 ```lua
 {
   "lenitain/polkit.nvim",
   lazy = false,
+  opts = {
+    -- optional display switches; see Configuration
+  },
 }
 ```
+
+Point the daemon's `ui.command` at Neovim and load the plugin before running the
+UI:
+
+```toml
+# ~/.config/polkit-agentd/config.toml
+[ui]
+command = [
+  "<terminal>",
+  "nvim",
+  "-c",
+  "lua require('lazy').load({ plugins = { 'polkit.nvim' } }); require('polkit').run()",
+]
+```
+
+The daemon starts the command without a terminal, so `<terminal>` is the command
+that runs a program in a new terminal window. The UI process must inherit
+`POLKIT_AGENTD_SOCKET` from the daemon; a terminal client that reuses a server's
+environment needs its own option to pass the client environment through. Use the
+absolute path to `nvim` if the daemon's environment does not have it on `PATH`.
+
+`lazy.load` makes this work even if the plugin is not loaded at startup.
+Without lazy.nvim, install the plugin normally and use
+`nvim -c 'lua require("polkit").run()'`.
+
+`bin/polkit-nvim-ui` remains as a deprecated compatibility shim for one
+release. It prints the migration command and then starts nvim with the same
+lazy path.
+
+The plugin works without `setup()`; call it to enable the optional display
+fields (see Configuration).
 
 No plugin starts automatically; the daemon launches the UI per request.
 
 ## Health
 
-`:checkhealth polkit` reports the Neovim version, the UI socket state and
-whether `polkit-nvim-ui` is on `PATH`. The socket check is only meaningful in a
-process started by the daemon; a normal editor session has no
-`POLKIT_AGENTD_SOCKET`.
+`:checkhealth polkit` reports the Neovim version, whether the plugin is
+loadable, whether lazy.nvim is available, and the UI socket state. The socket
+check is only meaningful in a process started by the daemon; a normal editor
+session has no `POLKIT_AGENTD_SOCKET`.
+
+## Configuration
+
+Configure the plugin with `setup()`, like other Neovim plugins:
+
+```lua
+require("polkit").setup({
+  -- shown by default; set to false to hide
+  show_title = true,
+  show_message = true,
+  show_action_id = true,
+  show_caller = true,
+  show_subject = true,
+  show_details = true,
+  show_identities = true,
+  show_attempt = true,
+  show_pending = true,
+
+  -- hidden by default; set to true to show
+  show_request_id = false,
+  show_identity_kind = false,
+  show_cwd = false,
+  show_parents = false,
+  use_prompt_attempt = false,
+})
+```
+
+With lazy.nvim, the same table goes in `opts`:
+
+```lua
+{
+  "lenitain/polkit.nvim",
+  lazy = false,
+  opts = {
+    show_cwd = true,
+  },
+}
+```
+
+lazy calls `setup(opts)` automatically when the spec has no `config` function.
+If you add a custom `config = function(_, opts) ... end`, lazy passes `opts` to
+that function and does not call `setup()`; call
+`require("polkit").setup(opts)` yourself in that case.
+
+The values above are the defaults, so `setup()` is optional. Each `setup()` call
+starts from the defaults; settings omitted from the call return to their default
+value. The daemon-spawned UI loads your Neovim config, so the same `setup()`
+call applies to each request.
+
+| Switch | Default | Effect |
+| --- | --- | --- |
+| `show_title` | true | `Authentication Required` heading |
+| `show_message` | true | polkit's localized message |
+| `show_action_id` | true | `Action:` line |
+| `show_request_id` | false | daemon request id |
+| `show_caller` | true | caller process line |
+| `show_subject` | true | subject process line |
+| `show_cwd` | false | caller and subject working directory |
+| `show_parents` | false | caller and subject parent processes |
+| `show_details` | true | details dictionary |
+| `show_identities` | true | identity list |
+| `show_identity_kind` | false | identity kind suffix |
+| `show_attempt` | true | `Attempt N/M` line |
+| `show_pending` | true | pending request count |
+| `use_prompt_attempt` | false | take attempts from `prompt` messages |
+
+`show_cwd` and `show_parents` only add lines for the caller or subject that is
+shown. Unknown keys and non-boolean values are ignored with a warning.
+
+### Hooks
+
+`setup()` also accepts lifecycle hooks:
+
+```lua
+require("polkit").setup({
+  hooks = {
+    on_request = function(request) end,
+    on_prompt = function(prompt) end,
+    on_done = function(result, message) end,
+  },
+})
+```
+
+- `on_request` runs after the request is rendered and before identity selection.
+- `on_prompt` runs before each PAM prompt.
+- `on_done` runs for `done`, `cancel_request`, user cancellation, invalid
+  messages and transport errors. `result` is one of `success`, `failure`,
+  `cancelled` or `error`.
+
+Hooks default to no-ops. Unknown hook names and non-function values are ignored
+with a warning; errors raised by a hook are reported with `vim.notify` and do not
+stop the authentication flow.
 
 ## Window
 
-The daemon starts `polkit-nvim-ui` once per request, and the UI exits when the
-request ends. Window placement is a compositor setting; the daemon and the
-plugin do not require a window rule. If the terminal can set a dedicated app id
-or class, compositor rules can use it to float or center the prompt.
+The daemon starts the configured UI command once per request, and the UI exits
+when the request ends. Window placement is a compositor setting; the daemon and
+the plugin do not require a window rule. If the terminal can set a dedicated app
+id or class, compositor rules can use it to float or center the prompt.
 
 ## UI
 
@@ -175,6 +285,7 @@ The wire protocol is documented in the daemon repository at
 ```sh
 just check        # stylua --check . and the test suite
 just format       # rewrite files with stylua
+NVIM=/path/to/nvim just test
 ```
 
 Without `just`:
@@ -184,25 +295,29 @@ stylua --check .
 nvim --headless -u NONE -l tests/run.lua
 ```
 
-The tests start a fake daemon on a temporary Unix socket and run one full
-exchange in addition to protocol, input-editor, session and rendering checks.
-CI runs the suite on Neovim 0.10, 0.11, 0.12 and nightly, plus a separate StyLua
-job.
+The tests start a fake daemon on a temporary Unix socket and exercise the happy
+path, retry, cancellation, missing identities, malformed messages and invalid
+payloads, in addition to protocol, validation, input-editor, session, rendering
+and real input-keymap checks. CI runs the suite on Neovim 0.10, 0.11, 0.12 and
+nightly, plus a separate StyLua job.
 
 The Lua modules are split by responsibility:
 
 ```
-lua/polkit/init.lua          public run() entry point
-lua/polkit/protocol.lua      JSON and base64 codec
-lua/polkit/health.lua        :checkhealth polkit
-lua/polkit/ui/client.lua     socket transport and process lifetime
-lua/polkit/ui/session.lua    protocol state machine
-lua/polkit/ui/input.lua      line editor and keyboard loop
-lua/polkit/ui/render.lua     buffer model and presentation
+lua/polkit/init.lua           public run()/setup() entry point
+lua/polkit/config.lua         display config, hooks and validation
+lua/polkit/protocol.lua       JSON and base64 codec
+lua/polkit/validate.lua       daemon message validation
+lua/polkit/health.lua         :checkhealth polkit
+lua/polkit/ui/init.lua        internal UI namespace
+lua/polkit/ui/buffer.lua      scratch buffer lifecycle
+lua/polkit/ui/highlights.lua  highlight groups and namespace
+lua/polkit/ui/transport.lua   Unix socket framing and writes
+lua/polkit/ui/client.lua      controller and process lifetime
+lua/polkit/ui/session.lua     protocol state machine and hooks
+lua/polkit/ui/input.lua       line editor and keyboard loop
+lua/polkit/ui/render.lua      buffer model and presentation
 ```
-
-Interactive input is still exercised by the daemon repository's fake UI and
-e2e script.
 
 ## License
 
