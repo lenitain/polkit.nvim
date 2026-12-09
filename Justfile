@@ -8,8 +8,8 @@ format:
 lint:
 	stylua --check .
 
-# Run the unit and fake-daemon tests against the nvim in PATH.
+# Run the unit and fake-daemon tests against the nvim in PATH, or NVIM=...
 test:
-	nvim --headless -u NONE -l tests/run.lua
+	${NVIM:-nvim} --headless -u NONE -l tests/run.lua
 
 check: lint test

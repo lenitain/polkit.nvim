@@ -1,12 +1,15 @@
 #!/bin/sh
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cat >&2 <<'EOF'
+polkit-nvim-ui: deprecated compatibility shim.
+Use nvim directly in polkit-agentd's ui.command:
+  nvim -c 'lua require("lazy").load({ plugins = { "polkit.nvim" } }); require("polkit").run()'
+EOF
 
 if ! command -v nvim >/dev/null 2>&1; then
   echo "polkit-nvim-ui: nvim is not in PATH" >&2
   exit 127
 fi
 
-POLKIT_NVIM_ROOT="$root" exec nvim \
-  -c 'lua vim.opt.runtimepath:prepend(vim.env.POLKIT_NVIM_ROOT); require("polkit").run()'
+exec nvim -c 'lua require("lazy").load({ plugins = { "polkit.nvim" } }); require("polkit").run()'
