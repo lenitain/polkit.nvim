@@ -43,10 +43,18 @@ function M.check()
     end
   end
 
-  if vim.fn.executable("polkit-nvim-ui") == 1 then
-    vim.health.ok("polkit-nvim-ui is in PATH")
+  local loaded = pcall(require, "polkit")
+  if loaded then
+    vim.health.ok("polkit.nvim is loadable")
   else
-    vim.health.info("polkit-nvim-ui is not in PATH; the daemon needs its path in ui.command")
+    vim.health.error("polkit.nvim is not loadable; install it as a Neovim plugin")
+  end
+
+  local has_lazy = pcall(require, "lazy")
+  if has_lazy then
+    vim.health.ok("lazy.nvim is available for the documented ui.command")
+  else
+    vim.health.info("lazy.nvim is not available; use require('polkit').run() in ui.command")
   end
 end
 
