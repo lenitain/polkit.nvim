@@ -1,9 +1,11 @@
 local protocol = require("polkit.protocol")
+local validate = require("polkit.validate")
 
 local M = {}
 
 ---@class polkit.SessionDeps
 ---@field render polkit.Renderer
+---@field display polkit.Config?
 ---@field send fun(message: table)
 ---@field read_input fun(prompt: string, secret: boolean, on_done: fun(value: string?), on_change: fun(text: string)?)
 ---@field cancel fun(id: string)
@@ -11,6 +13,8 @@ local M = {}
 
 ---@class polkit.Session
 ---@field private deps polkit.SessionDeps
+---@field private display polkit.Config
+---@field private hooks polkit.Hooks
 local Session = {}
 Session.__index = Session
 
@@ -21,18 +25,43 @@ Session.__index = Session
 ---@param deps polkit.SessionDeps
 ---@return polkit.Session
 function M.new(deps)
-  return setmetatable({ deps = deps }, Session)
+  local hooks = (deps.display and deps.display.hooks) or {}
+  return setmetatable({
+    deps = deps,
+    display = deps.display or {},
+    hooks = {
+      on_request = hooks.on_request or function() end,
+      on_prompt = hooks.on_prompt or function() end,
+      on_done = hooks.on_done or function() end,
+    },
+  }, Session)
+end
+
+---@param name string
+function Session:_hook(name, ...)
+  local ok, err = pcall(self.hooks[name], ...)
+  if not ok then
+    vim.notify("polkit: " .. name .. " hook failed: " .. tostring(err), vim.log.levels.WARN)
+  end
+end
+
+---@param result string
+---@param message string?
+function Session:_finish(result, message)
+  self.deps.render:set_done(result, message)
+  self:_hook("on_done", result, message)
+  self.deps.finish()
 end
 
 ---@param message table
 function Session:_auth_request(message)
   local render = self.deps.render
   render:set_request(message)
+  self:_hook("on_request", message)
 
   local identities = message.identities or {}
   if #identities == 0 then
-    render:set_done("error", "the daemon offered no identities")
-    self.deps.finish()
+    self:_finish("error", "the daemon offered no identities")
     return
   end
 
@@ -50,6 +79,7 @@ function Session:_auth_request(message)
   self.deps.read_input("Authenticate as [1]: ", false, function(choice)
     render:clear_input()
     if choice == nil then
+      self:_hook("on_done", "cancelled", "the user cancelled authentication")
       self.deps.cancel(message.id)
       return
     end
@@ -75,9 +105,15 @@ end
 function Session:_prompt(message)
   local render = self.deps.render
 
+  if self.display.use_prompt_attempt then
+    render:set_attempt(message.attempt, message.max_attempts)
+  end
+  self:_hook("on_prompt", message)
+
   self.deps.read_input(message.text, not message.echo, function(value)
     render:clear_input()
     if value == nil then
+      self:_hook("on_done", "cancelled", "the user cancelled authentication")
       self.deps.cancel(message.id)
       return
     end
@@ -98,6 +134,12 @@ end
 function Session:handle(message)
   local render = self.deps.render
 
+  local invalid = validate.message(message)
+  if invalid then
+    self:_finish("error", "invalid daemon message: " .. invalid)
+    return
+  end
+
   if message.type == "auth_request" then
     self:_auth_request(message)
   elseif message.type == "prompt" then
@@ -107,11 +149,9 @@ function Session:handle(message)
   elseif message.type == "error" then
     render:set_error(message.text, message.attempt, message.max_attempts)
   elseif message.type == "cancel_request" then
-    render:set_done("cancelled", message.reason)
-    self.deps.finish()
+    self:_finish("cancelled", message.reason)
   elseif message.type == "done" then
-    render:set_done(message.result, message.message)
-    self.deps.finish()
+    self:_finish(message.result, message.message)
   end
 end
 

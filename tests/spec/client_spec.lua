@@ -1,5 +1,6 @@
 local assert = require("tests.assert")
 local client = require("polkit.ui.client")
+local config = require("polkit.config")
 local protocol = require("polkit.protocol")
 
 local uv = vim.uv or vim.loop
@@ -84,6 +85,19 @@ end
 
 ---@param messages table[]
 ---@param kind string
+---@return integer
+local function count_messages(messages, kind)
+  local count = 0
+  for _, message in ipairs(messages) do
+    if message.type == kind then
+      count = count + 1
+    end
+  end
+  return count
+end
+
+---@param messages table[]
+---@param kind string
 ---@return table
 local function get_message(messages, kind)
   local message = find_message(messages, kind)
@@ -101,6 +115,7 @@ describe("client", function()
       daemon:stop()
       daemon = nil
     end
+    config.setup()
   end)
 
   it("completes one authentication exchange", function()
@@ -164,5 +179,261 @@ describe("client", function()
     vim.wait(500, function()
       return vim.bo.filetype ~= "polkit"
     end)
+  end)
+
+  it("retries after a PAM failure", function()
+    local path = vim.fn.tempname() .. ".sock"
+    local buffers = {}
+    local prompts = {}
+    local answers = { "wrong", "hunter2" }
+    local answer_index = 0
+
+    daemon = start_daemon(path, function(message, peer)
+      local function reply(payload)
+        peer:write(protocol.encode(payload) .. "\n")
+      end
+
+      if message.type == "hello" then
+        reply({
+          type = "auth_request",
+          id = "1-1",
+          action = { id = "org.example.test", message = "Test" },
+          details = {},
+          identities = { { kind = "unix-user", uid = 1000, username = "lenitain" } },
+          attempt = 1,
+          max_attempts = 3,
+          pending = 0,
+        })
+      elseif message.type == "select_identity" then
+        reply({
+          type = "prompt",
+          id = "1-1",
+          text = "Password:",
+          echo = false,
+          attempt = 1,
+          max_attempts = 3,
+        })
+      elseif message.type == "respond" then
+        if count_messages(daemon.messages, "respond") == 1 then
+          reply({
+            type = "error",
+            id = "1-1",
+            text = "Authentication failure",
+            attempt = 2,
+            max_attempts = 3,
+          })
+          reply({
+            type = "prompt",
+            id = "1-1",
+            text = "Password:",
+            echo = false,
+            attempt = 2,
+            max_attempts = 3,
+          })
+        else
+          reply({ type = "done", id = "1-1", result = "success", message = nil })
+        end
+      end
+    end)
+
+    local running = client.run({
+      socket_path = path,
+      exit = false,
+      read_input = function(prompt, secret, on_done, on_change)
+        answer_index = answer_index + 1
+        prompts[answer_index] = prompt
+        buffers[answer_index] = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+        if on_change then
+          on_change(prompt)
+        end
+        on_done(answers[answer_index])
+      end,
+    })
+    assert.is_true(running)
+
+    assert.is_true(
+      vim.wait(3000, function()
+        return count_messages(daemon.messages, "respond") == 2
+      end),
+      "client did not retry the prompt"
+    )
+
+    assert.are.same({ "Password:", "Password:" }, prompts)
+    assert.is_true(buffers[2]:find("Authentication failure", 1, true) ~= nil)
+    assert.is_true(buffers[2]:find("Attempt 2/3", 1, true) ~= nil)
+    assert.are.equal(2, count_messages(daemon.messages, "respond"))
+
+    assert.is_true(vim.wait(3000, function()
+      return vim.bo.filetype ~= "polkit"
+    end))
+  end)
+
+  it("sends cancel when the prompt is dismissed", function()
+    local path = vim.fn.tempname() .. ".sock"
+
+    daemon = start_daemon(path, function(message, peer)
+      local function reply(payload)
+        peer:write(protocol.encode(payload) .. "\n")
+      end
+
+      if message.type == "hello" then
+        reply({
+          type = "auth_request",
+          id = "1-1",
+          action = { id = "org.example.test", message = "Test" },
+          details = {},
+          identities = { { kind = "unix-user", uid = 1000, username = "lenitain" } },
+          attempt = 1,
+          max_attempts = 3,
+          pending = 0,
+        })
+      elseif message.type == "select_identity" then
+        reply({ type = "prompt", id = "1-1", text = "Password:", echo = false })
+      end
+    end)
+
+    local running = client.run({
+      socket_path = path,
+      exit = false,
+      read_input = function(_, _, on_done)
+        on_done(nil)
+      end,
+    })
+    assert.is_true(running)
+
+    assert.is_true(
+      vim.wait(3000, function()
+        return count_messages(daemon.messages, "cancel") == 1
+      end),
+      "client did not send cancel"
+    )
+    assert.are.equal("1-1", get_message(daemon.messages, "cancel").id)
+    assert.are.equal(0, count_messages(daemon.messages, "respond"))
+
+    assert.is_true(vim.wait(3000, function()
+      return vim.bo.filetype ~= "polkit"
+    end))
+  end)
+
+  it("ends without selecting when no identities are offered", function()
+    local path = vim.fn.tempname() .. ".sock"
+    local input_called = false
+
+    daemon = start_daemon(path, function(message, peer)
+      if message.type == "hello" then
+        peer:write(protocol.encode({
+          type = "auth_request",
+          id = "1-1",
+          action = { id = "org.example.test", message = "Test" },
+          details = {},
+          identities = {},
+          attempt = 1,
+          max_attempts = 3,
+          pending = 0,
+        }) .. "\n")
+      end
+    end)
+
+    local running = client.run({
+      socket_path = path,
+      exit = false,
+      read_input = function()
+        input_called = true
+        return nil
+      end,
+    })
+    assert.is_true(running)
+
+    assert.is_true(
+      vim.wait(3000, function()
+        return vim.bo.filetype ~= "polkit"
+      end),
+      "client did not close"
+    )
+    assert.are.equal(false, input_called)
+    assert.is_nil(find_message(daemon.messages, "select_identity"))
+  end)
+
+  it("ends on an invalid daemon message", function()
+    local path = vim.fn.tempname() .. ".sock"
+    local input_called = false
+    local done_events = {}
+    config.setup({
+      hooks = {
+        on_done = function(result, message)
+          table.insert(done_events, { result, message })
+        end,
+      },
+    })
+
+    daemon = start_daemon(path, function(message, peer)
+      if message.type == "hello" then
+        peer:write(protocol.encode({
+          type = "auth_request",
+          id = "1-1",
+          identities = "nope",
+        }) .. "\n")
+      end
+    end)
+
+    local running = client.run({
+      socket_path = path,
+      exit = false,
+      read_input = function()
+        input_called = true
+        return nil
+      end,
+    })
+    assert.is_true(running)
+
+    assert.is_true(
+      vim.wait(3000, function()
+        return vim.bo.filetype ~= "polkit"
+      end),
+      "client did not close"
+    )
+    assert.are.equal(false, input_called)
+    assert.is_nil(find_message(daemon.messages, "select_identity"))
+    assert.are.equal("error", done_events[1][1])
+    assert.is_true(done_events[1][2]:find("invalid daemon message", 1, true) ~= nil)
+  end)
+
+  it("ends on malformed daemon JSON", function()
+    local path = vim.fn.tempname() .. ".sock"
+    local input_called = false
+    local done_events = {}
+    config.setup({
+      hooks = {
+        on_done = function(result, message)
+          table.insert(done_events, { result, message })
+        end,
+      },
+    })
+
+    daemon = start_daemon(path, function(message, peer)
+      if message.type == "hello" then
+        peer:write("{not json\n")
+      end
+    end)
+
+    local running = client.run({
+      socket_path = path,
+      exit = false,
+      read_input = function()
+        input_called = true
+        return nil
+      end,
+    })
+    assert.is_true(running)
+
+    assert.is_true(
+      vim.wait(3000, function()
+        return vim.bo.filetype ~= "polkit"
+      end),
+      "client did not close"
+    )
+    assert.are.equal(false, input_called)
+    assert.are.equal("error", done_events[1][1])
+    assert.is_true(done_events[1][2]:find("invalid daemon message", 1, true) ~= nil)
   end)
 end)

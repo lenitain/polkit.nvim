@@ -1,7 +1,6 @@
-local input = require("polkit.ui.input")
+local config = require("polkit.config")
 local protocol = require("polkit.protocol")
-local render = require("polkit.ui.render")
-local session = require("polkit.ui.session")
+local ui = require("polkit.ui")
 
 local M = {}
 
@@ -37,32 +36,22 @@ function M.run(opts)
     return false
   end
 
-  local renderer = render.new()
-  local pipe = uv.new_pipe(false)
-  if not pipe then
-    renderer:close()
-    vim.notify("polkit: cannot create a socket pipe", vim.log.levels.ERROR)
-    if exit_on_done then
-      vim.cmd("cq")
-    end
-    return false
-  end
-
-  local buffer = ""
-  local closed = false
+  local display = config.get()
+  local renderer = ui.render.new(display)
+  local hooks = display.hooks or {}
   local finished = false
+  local tx
 
-  local function close()
-    if closed then
+  ---@param result string
+  ---@param message string?
+  local function hook_done(result, message)
+    if not hooks.on_done then
       return
     end
-    closed = true
-    pcall(function()
-      pipe:read_stop()
-    end)
-    pcall(function()
-      pipe:close()
-    end)
+    local ok, err = pcall(hooks.on_done, result, message)
+    if not ok then
+      vim.notify("polkit: on_done hook failed: " .. tostring(err), vim.log.levels.WARN)
+    end
   end
 
   local function quit()
@@ -70,7 +59,9 @@ function M.run(opts)
       return
     end
     finished = true
-    close()
+    if tx then
+      tx:close()
+    end
     vim.defer_fn(function()
       if exit_on_done then
         vim.cmd("qa!")
@@ -83,125 +74,97 @@ function M.run(opts)
     end, CLOSE_DELAY_MS)
   end
 
-  local function send(message)
-    if closed then
+  local function fail(message)
+    if finished then
       return
     end
+    hook_done("error", message)
+    vim.notify("polkit: " .. message, vim.log.levels.ERROR)
+    quit()
+  end
+
+  local function send(message)
+    if finished or not tx then
+      return
+    end
+
     local ok, err = pcall(function()
-      pipe:write(protocol.encode(message) .. "\n", function(write_err)
-        if write_err then
-          vim.schedule(function()
-            if not closed then
-              vim.notify(
-                "polkit: cannot send to daemon: " .. tostring(write_err),
-                vim.log.levels.ERROR
-              )
-            end
-            quit()
-          end)
-        end
-      end)
+      tx:send(protocol.encode(message))
     end)
     if not ok then
-      vim.notify("polkit: cannot send to daemon: " .. tostring(err), vim.log.levels.ERROR)
-      quit()
+      fail(tostring(err))
     end
   end
 
   local function cancel(id)
     send({ type = "cancel", id = id })
+    if finished then
+      return
+    end
     renderer:set_done("cancelled")
     quit()
   end
 
-  local session_state = session.new({
+  local session_state
+  tx = ui.transport.new({
+    on_line = function(line)
+      if finished then
+        return
+      end
+
+      local ok, message = pcall(protocol.decode, line)
+      if not ok then
+        fail("invalid daemon message: " .. tostring(message))
+        return
+      end
+
+      local handled, err = pcall(session_state.handle, session_state, message)
+      if not handled then
+        fail(tostring(err))
+      end
+    end,
+    on_error = fail,
+    on_eof = function()
+      if not finished then
+        renderer:set_done("error", "the daemon closed the connection")
+        hook_done("error", "the daemon closed the connection")
+      end
+      quit()
+    end,
+  })
+
+  if not tx then
+    renderer:close()
+    vim.notify("polkit: cannot create a socket pipe", vim.log.levels.ERROR)
+    if exit_on_done then
+      vim.cmd("cq")
+    end
+    return false
+  end
+
+  session_state = ui.session.new({
     render = renderer,
+    display = display,
     send = send,
-    read_input = opts.read_input or input.read,
+    read_input = opts.read_input or ui.input.read,
     cancel = cancel,
     finish = quit,
   })
 
-  local function drain()
-    if finished then
-      return
-    end
-
-    while not finished do
-      local newline = buffer:find("\n", 1, true)
-      if not newline then
-        break
-      end
-      local line = buffer:sub(1, newline - 1)
-      buffer = buffer:sub(newline + 1)
-      if line ~= "" then
-        local ok, message = pcall(protocol.decode, line)
-        if not ok then
-          vim.notify("polkit: invalid daemon message: " .. tostring(message), vim.log.levels.ERROR)
-          quit()
-          return
-        end
-        local handled, err = pcall(session_state.handle, session_state, message)
-        if not handled then
-          vim.notify("polkit: " .. tostring(err), vim.log.levels.ERROR)
-          quit()
-          return
-        end
-      end
-    end
-  end
-
-  pipe:connect(socket_path, function(err)
+  tx:connect(socket_path, function(err)
     if err then
-      vim.schedule(function()
-        if closed then
-          return
-        end
-        vim.notify(
-          "polkit: cannot connect to " .. socket_path .. ": " .. tostring(err),
-          vim.log.levels.ERROR
-        )
-        quit()
-      end)
+      fail("cannot connect to " .. socket_path .. ": " .. tostring(err))
       return
     end
-    vim.schedule(function()
-      send({
-        type = "hello",
-        version = protocol.VERSION,
-        pid = uv.os_getpid(),
-        mode = "per_request",
-      })
-    end)
-  end)
 
-  pipe:read_start(function(err, data)
-    if err then
-      vim.schedule(function()
-        if not closed then
-          vim.notify("polkit: socket error: " .. tostring(err), vim.log.levels.ERROR)
-        end
-        quit()
-      end)
-      return
-    end
-    if not data then
-      vim.schedule(function()
-        if not finished then
-          renderer:set_done("error", "the daemon closed the connection")
-        end
-        quit()
-      end)
-      return
-    end
-    vim.schedule(function()
-      if finished then
-        return
-      end
-      buffer = buffer .. data
-      drain()
-    end)
+    send({
+      type = "hello",
+      version = protocol.VERSION,
+      pid = uv.os_getpid(),
+      mode = "per_request",
+    })
   end)
+  tx:read_start()
 
   return true
 end

@@ -47,6 +47,12 @@ local function fake_renderer()
     table.insert(self.events, "identity")
   end
 
+  function renderer:set_attempt(attempt, max_attempts)
+    self.attempt = attempt
+    self.max_attempts = max_attempts
+    table.insert(self.events, "attempt")
+  end
+
   function renderer:set_info(text)
     self.status = text
     self.status_hl = "PolkitInfo"
@@ -80,7 +86,7 @@ local function fake_renderer()
   return renderer
 end
 
-local function harness(read_input)
+local function harness(read_input, display)
   local state = {
     renderer = fake_renderer(),
     sent = {},
@@ -92,6 +98,7 @@ local function harness(read_input)
 
   state.session = session.new({
     render = state.renderer,
+    display = display,
     send = function(message)
       table.insert(state.sent, message)
     end,
@@ -242,6 +249,44 @@ describe("session", function()
     assert.are.equal(3, state.renderer.max_attempts)
   end)
 
+  it("uses prompt attempts when configured", function()
+    local state = harness(function()
+      return ""
+    end, { use_prompt_attempt = true })
+
+    state.session:handle(auth_request())
+    state.session:handle({
+      type = "prompt",
+      id = "1-1",
+      text = "Password:",
+      echo = false,
+      attempt = 2,
+      max_attempts = 3,
+    })
+
+    assert.are.equal(2, state.renderer.attempt)
+    assert.are.equal(3, state.renderer.max_attempts)
+  end)
+
+  it("ignores prompt attempts by default", function()
+    local state = harness(function()
+      return ""
+    end)
+
+    state.session:handle(auth_request())
+    state.session:handle({
+      type = "prompt",
+      id = "1-1",
+      text = "Password:",
+      echo = false,
+      attempt = 2,
+      max_attempts = 3,
+    })
+
+    assert.is_nil(state.renderer.attempt)
+    assert.is_nil(state.renderer.max_attempts)
+  end)
+
   it("closes on cancel_request", function()
     local state = harness(function()
       return ""
@@ -275,5 +320,64 @@ describe("session", function()
     assert.are.equal(0, #state.renderer.events)
     assert.are.equal(0, #state.sent)
     assert.are.equal(false, state.finished)
+  end)
+
+  it("ends with an error on an invalid message", function()
+    local state = harness(function()
+      return ""
+    end)
+
+    state.session:handle({ type = "auth_request", id = "1-1", identities = "nope" })
+
+    assert.are.equal("error", state.renderer.done)
+    assert.is_true(state.renderer.done_message:find("invalid daemon message", 1, true) ~= nil)
+    assert.are.equal(true, state.finished)
+  end)
+
+  it("calls hooks for request, prompt and done", function()
+    local events = {}
+    local state = harness(function()
+      return "hunter2"
+    end, {
+      hooks = {
+        on_request = function(request)
+          table.insert(events, "request:" .. request.id)
+        end,
+        on_prompt = function(prompt)
+          table.insert(events, "prompt:" .. prompt.text)
+        end,
+        on_done = function(result)
+          table.insert(events, "done:" .. result)
+        end,
+      },
+    })
+
+    state.session:handle(auth_request({
+      identities = { { kind = "unix-user", uid = 1000, username = "lenitain" } },
+    }))
+    state.session:handle({ type = "prompt", id = "1-1", text = "Password:", echo = false })
+    state.session:handle({ type = "done", id = "1-1", result = "success", message = nil })
+
+    assert.are.same({ "request:1-1", "prompt:Password:", "done:success" }, events)
+  end)
+
+  it("calls on_done when the user cancels", function()
+    local events = {}
+    local state = harness(function()
+      return nil
+    end, {
+      hooks = {
+        on_done = function(result)
+          table.insert(events, result)
+        end,
+      },
+    })
+
+    state.session:handle(auth_request({
+      identities = { { kind = "unix-user", uid = 1000, username = "lenitain" } },
+    }))
+    state.session:handle({ type = "prompt", id = "1-1", text = "Password:", echo = false })
+
+    assert.are.same({ "cancelled" }, events)
   end)
 end)

@@ -60,6 +60,65 @@ describe("render model", function()
     assert.is_true(output:find("Subject: systemctl restart nginx (pid 1235)", 1, true) ~= nil)
   end)
 
+  it("hides optional fields by default", function()
+    local output = text({ request = request() })
+
+    assert.is_true(output:find("Request: 1-1", 1, true) == nil)
+    assert.is_true(output:find("unix-user", 1, true) == nil)
+    assert.is_true(output:find("cwd:", 1, true) == nil)
+    assert.is_true(output:find("parent:", 1, true) == nil)
+  end)
+
+  it("shows optional fields when enabled", function()
+    local state = {
+      request = request({
+        caller = {
+          pid = 1234,
+          cmdline = { "pkexec", "true" },
+          cwd = "/home/lenitain",
+          parents = { { pid = 1200, cmdline = { "bash" } } },
+        },
+        subject = {
+          pid = 1235,
+          cmdline = { "systemctl", "restart", "nginx" },
+          cwd = "/",
+          parents = { { pid = 1, cmdline = { "systemd" } } },
+        },
+      }),
+      display = {
+        show_request_id = true,
+        show_identity_kind = true,
+        show_cwd = true,
+        show_parents = true,
+      },
+    }
+
+    local output = text(state)
+    assert.is_true(output:find("Request: 1-1", 1, true) ~= nil)
+    assert.is_true(output:find("lenitain (uid 1000, unix-user)", 1, true) ~= nil)
+    assert.is_true(output:find("cwd: /home/lenitain", 1, true) ~= nil)
+    assert.is_true(output:find("parent: bash (pid 1200)", 1, true) ~= nil)
+  end)
+
+  it("hides default sections when disabled", function()
+    local output = text({
+      request = request({ pending = 1 }),
+      display = {
+        show_title = false,
+        show_message = false,
+        show_action_id = false,
+        show_caller = false,
+        show_subject = false,
+        show_details = false,
+        show_identities = false,
+        show_attempt = false,
+        show_pending = false,
+      },
+    })
+
+    assert.are.equal("", output)
+  end)
+
   it("sorts details by key", function()
     local output = text({ request = request() })
     local lines = render.build({ request = request() }).lines
