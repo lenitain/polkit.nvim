@@ -130,22 +130,22 @@ starts from the defaults; settings omitted from the call return to their default
 value. The daemon-spawned UI loads your Neovim config, so the same `setup()`
 call applies to each request.
 
-| Switch | Default | Effect |
-| --- | --- | --- |
-| `show_title` | true | `Authentication Required` heading |
-| `show_message` | true | polkit's localized message |
-| `show_action_id` | true | `Action:` line |
-| `show_request_id` | false | daemon request id |
-| `show_caller` | true | caller process line |
-| `show_subject` | true | subject process line |
-| `show_cwd` | false | caller and subject working directory |
-| `show_parents` | false | caller and subject parent processes |
-| `show_details` | true | details dictionary |
-| `show_identities` | true | identity list |
-| `show_identity_kind` | false | identity kind suffix |
-| `show_attempt` | true | `Attempt N/M` line |
-| `show_pending` | true | pending request count |
-| `use_prompt_attempt` | false | take attempts from `prompt` messages |
+| Switch               | Default | Effect                               |
+| -------------------- | ------- | ------------------------------------ |
+| `show_title`         | true    | `Authentication Required` heading    |
+| `show_message`       | true    | polkit's localized message           |
+| `show_action_id`     | true    | `Action:` line                       |
+| `show_request_id`    | false   | daemon request id                    |
+| `show_caller`        | true    | caller process line                  |
+| `show_subject`       | true    | subject process line                 |
+| `show_cwd`           | false   | caller and subject working directory |
+| `show_parents`       | false   | caller and subject parent processes  |
+| `show_details`       | true    | details dictionary                   |
+| `show_identities`    | true    | identity list                        |
+| `show_identity_kind` | false   | identity kind suffix                 |
+| `show_attempt`       | true    | `Attempt N/M` line                   |
+| `show_pending`       | true    | pending request count                |
+| `use_prompt_attempt` | false   | take attempts from `prompt` messages |
 
 `show_cwd` and `show_parents` only add lines for the caller or subject that is
 shown. Unknown keys and non-boolean values are ignored with a warning.
@@ -183,7 +183,7 @@ id or class, compositor rules can use it to float or center the prompt.
 
 ## UI
 
-The request buffer shows:
+The information buffer shows:
 
 - polkit's localized message and the action id;
 - the raw `details` dictionary;
@@ -191,18 +191,34 @@ The request buffer shows:
   the daemon could read `/proc`;
 - the offered identities and the current attempt (`attempt N/3`).
 
-The prompt label and the response are separate lines in the request buffer.
-The response line starts at column 0, so an empty response is unambiguous. The
-UI starts in insert mode. `Enter` does not submit; the response is one line.
+The request information and the response are separate buffers. The information
+buffer is read-only and shows the prompt label; the response buffer is a
+one-line, normally editable buffer below it. The prompt hides statuslines while
+it is open, so the two buffers stay adjacent when a statusline plugin loads
+lazily. The UI starts in insert mode on the response buffer.
 
 - `Esc` returns to normal mode; `:w` or `:wq` submits the current response. An
   empty response is valid and is distinct from cancelling. The UI stays open
   after the write to show the PAM result and the next prompt.
 - `:q` or `:q!` cancels the request. `:q` also cancels while the UI is waiting
-  for the daemon to finish a PAM conversation.
-- `Ctrl-U` clears the line; `Ctrl-W` deletes a word; backspace edits.
-- Secret prompts mask every character with `*`; typed characters are recorded
-  outside the buffer and never inserted into it.
+  for the daemon to finish a PAM conversation. The UI buffers abbreviate `:q`
+  to `:q!`, so an edited response has no unsaved-changes prompt.
+- On the information buffer, `i`, `a`, `I` and `A` focus the response buffer
+  and enter insert mode with the corresponding native target.
+- On the response buffer, the usual normal and insert mode editing works:
+  `i`, `a`, `I`, `A`, `x`, `dd`, `D`, `C`, visual selections, visual yank,
+  macros and Ex commands. The information buffer stays read-only.
+- `Enter` does not submit and does not create a second line. `Ctrl-U` deletes
+  to the start of the line; `Ctrl-W` deletes the word before the cursor;
+  backspace and `Del` edit at the cursor.
+- Secret prompts display one `*` per character. Typed characters are recorded
+  outside the buffer and never inserted into it. Text introduced by paste,
+  registers, completion or Ex commands is captured by the buffer change sync
+  and written back as `*`.
+- Secret prompts keep a private in-memory undo history: `u`, normal-mode
+  `<C-R>` (redo) and `.` operate on the real value while the buffer shows `*`.
+- Visual yank copies the visible content. On secret prompts it copies `*`; the
+  real characters are not available to Vim registers.
 
 A wrong password shows the PAM error and asks again, up to 3 attempts. The
 daemon does not cache passwords. The UI closes when the daemon sends `done` or
@@ -242,6 +258,10 @@ Then call the daemon's `BeginAuthentication` from a test client. The daemon
 repository contains `tests/e2e.sh` and `tests/fake_ui.py` for a complete
 private-bus test.
 
+`:PolkitUI` runs the UI inside your editor. Unlike the daemon-spawned
+per-request process, it does not change your `shada` or `history` options; use
+the daemon path for real authentication.
+
 ## Protocol
 
 The wire protocol is documented in the daemon repository at
@@ -262,29 +282,51 @@ The wire protocol is documented in the daemon repository at
 
 - The UI socket is user-only and peer-uid checked by the daemon.
 - The polkit cookie is never sent to this plugin.
-- Passwords are read outside the buffer, base64-encoded for the local socket,
-  and never written to a file, swap file, register, history or log.
-- The request buffer is an `acwrite` scratch buffer. `BufWriteCmd` handles
-  `:w` and `:wq`, so the response never touches a file. It uses
-  `swapfile=false`, `undolevels=-1` and `bufhidden=wipe`.
+- For secret prompts, the real password lives in Lua memory. The response
+  buffer, Vim's undo history and Vim registers only contain the `*` mask.
+- Passwords are base64-encoded for the local socket and never written to a
+  file, swap file, register, history or log.
+- The per-request UI process disables ShaDa and command-line history
+  (`shada=`, `history=0`), so Ex commands typed on the response line are not
+  persisted.
+- The information and response buffers are `acwrite` scratch buffers.
+  `BufWriteCmd` handles `:w` and `:wq`, so the response never touches a file.
+  They use `swapfile=false` and `bufhidden=wipe`; the response buffer also uses
+  `undolevels=-1` for secret prompts.
 - Typed characters are intercepted with `InsertCharPre`; secrets are only
-  rendered as `*` and never inserted into the buffer. The UI does not use
-  `inputsecret()` because that cannot distinguish an empty response from
-  cancellation.
+  rendered as `*` and never inserted into the buffer. `TextChanged`/`on_bytes`
+  capture text introduced by paste, registers, completion or Ex commands and
+  write the mask back.
+- Secret prompts use a private in-memory history for `u`, normal-mode `<C-R>`
+  and `.`; Vim undo is disabled on the response buffer. Visual yank copies `*`,
+  not the real value.
+- Macro recording is stopped and cleared while a secret prompt is active, so
+  typed secret keys cannot enter a register. Replaying an existing macro stays
+  native.
+- The UI does not use `inputsecret()` because that cannot distinguish an empty
+  response from cancellation.
 
 ## Limitations
 
 - One request at a time; the daemon serializes requests.
 - Changing identity after the first prompt is not implemented.
-- The input reader is intentionally small and handles the common keys; exotic
-  key sequences are ignored.
+- The response is one line. `Enter`, `o`, `O` and line-adding Ex commands do
+  not create new lines; a paste or Ex command that introduces a newline is
+  reverted.
+- Secret prompts keep undo and repeat state in the plugin instead of Vim's
+  buffer undo. Pasting a register that was captured from a masked line inserts
+  the visible stars; the hidden characters are not available to Vim registers.
+- Macro recording is disabled during secret prompts; replaying an existing
+  macro still works.
 - Action descriptions are not fetched; the UI shows the message, action id and
   details supplied by polkitd.
 
 ## Development
 
 ```sh
-just check        # stylua --check . and the test suite
+just check        # stylua --check ., the unit suite and the UI contract
+just test         # unit and fake-daemon suite
+just ui-test      # real terminal contract test (requires `script`)
 just format       # rewrite files with stylua
 NVIM=/path/to/nvim just test
 ```
@@ -294,13 +336,16 @@ Without `just`:
 ```sh
 stylua --check .
 nvim --headless -u NONE -l tests/run.lua
+nvim --headless -u NONE -l tests/ui_contract.lua
 ```
 
-The tests start a fake daemon on a temporary Unix socket and exercise the happy
-path, retry, cancellation, missing identities, malformed messages and invalid
-payloads, in addition to protocol, validation, input-editor, session, rendering
-and real input-keymap checks. CI runs the suite on Neovim 0.10, 0.11, 0.12 and
-nightly, plus a separate StyLua job.
+The unit suite starts a fake daemon on a temporary Unix socket and exercises
+the happy path, retry, cancellation, missing identities, malformed messages and
+invalid payloads, in addition to protocol, validation, secret-buffer, session,
+rendering and input checks. The UI contract test starts a second nvim process,
+attaches a real terminal UI through `nvim --server ... --remote-ui`, and checks
+the native mode and cursor behavior that headless nvim cannot reproduce. CI runs
+both on Neovim 0.10, 0.11, 0.12 and nightly, plus a separate StyLua job.
 
 The Lua modules are split by responsibility:
 
@@ -311,13 +356,15 @@ lua/polkit/protocol.lua       JSON and base64 codec
 lua/polkit/validate.lua       daemon message validation
 lua/polkit/health.lua         :checkhealth polkit
 lua/polkit/ui/init.lua        internal UI namespace
-lua/polkit/ui/buffer.lua      scratch buffer lifecycle
+lua/polkit/ui/buffer.lua      scratch buffer creation
+lua/polkit/ui/surface.lua     information and response buffers/windows
 lua/polkit/ui/highlights.lua  highlight groups and namespace
 lua/polkit/ui/transport.lua   Unix socket framing and writes
 lua/polkit/ui/client.lua      controller and process lifetime
 lua/polkit/ui/session.lua     protocol state machine and hooks
-lua/polkit/ui/input.lua       line editor and keyboard loop
-lua/polkit/ui/render.lua      buffer model and presentation
+lua/polkit/ui/secret.lua      mask/value synchronization and private history
+lua/polkit/ui/input.lua       prompt reader and focus handling
+lua/polkit/ui/render.lua      information model and presentation
 ```
 
 ## License
