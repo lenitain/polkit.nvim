@@ -114,13 +114,14 @@ function M.read(prompt, secret, on_done, on_change)
 
   local function draw()
     draw_scheduled = false
-    if on_change then
-      on_change(prompt .. editor:display())
+    if finished or not on_change then
+      return
     end
+    on_change(prompt .. editor:display())
   end
 
   local function schedule_draw()
-    if draw_scheduled or not on_change then
+    if finished or draw_scheduled or not on_change then
       return
     end
     draw_scheduled = true
@@ -148,6 +149,14 @@ function M.read(prompt, secret, on_done, on_change)
     if on_change then
       on_change(prompt .. editor:display())
     end
+  end
+
+  ---Neovim refuses to enter Insert mode in a non-modifiable buffer. Open the
+  ---buffer for the mode switch only; `InsertEnter` restores the read-only state
+  ---before a character can be inserted.
+  local function start_insert()
+    vim.bo[buf].modifiable = true
+    vim.cmd("startinsert")
   end
 
   ---@param value string?
@@ -178,10 +187,18 @@ function M.read(prompt, secret, on_done, on_change)
     end,
   })
 
+  vim.api.nvim_create_autocmd("InsertEnter", {
+    group = group,
+    buffer = buf,
+    callback = function()
+      vim.bo[buf].modifiable = false
+    end,
+  })
+
   for _, lhs in ipairs({ "i", "a", "I", "A" }) do
     map("n", lhs, function()
       focus_input()
-      vim.cmd("startinsert")
+      start_insert()
     end)
   end
 
@@ -214,7 +231,7 @@ function M.read(prompt, secret, on_done, on_change)
   map("i", "<Del>", function() end)
 
   draw()
-  vim.cmd("startinsert")
+  start_insert()
 end
 
 M.LineEditor = LineEditor

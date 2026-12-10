@@ -1,9 +1,11 @@
 local assert = require("tests.assert")
 local input = require("polkit.ui.input")
+local render = require("polkit.ui.render")
 
 describe("input.read", function()
   local previous_buf
   local buf
+  local renderer
 
   before_each(function()
     previous_buf = vim.api.nvim_get_current_buf()
@@ -12,6 +14,10 @@ describe("input.read", function()
   end)
 
   after_each(function()
+    if renderer then
+      renderer:close()
+      renderer = nil
+    end
     pcall(vim.api.nvim_del_augroup_by_name, "polkit_input")
     if vim.api.nvim_buf_is_valid(buf) then
       vim.api.nvim_buf_delete(buf, { force = true })
@@ -62,5 +68,51 @@ describe("input.read", function()
 
     vim.api.nvim_feedkeys("q", "xt", false)
     assert.are.equal(true, cancelled)
+  end)
+
+  it("starts insert mode in the request buffer", function()
+    renderer = render.new()
+    renderer:set_request({
+      id = "1-1",
+      action = { id = "org.freedesktop.policykit.exec" },
+    })
+
+    local value
+    local ok, err = pcall(input.read, "Password: ", true, function(result)
+      value = result
+    end, function(text)
+      renderer:set_input(text)
+    end)
+    assert.is_true(ok, tostring(err))
+
+    vim.api.nvim_feedkeys("iabc\r", "xt", false)
+    assert.are.equal("abc", value)
+  end)
+
+  it("rejects paste while the prompt is active", function()
+    renderer = render.new()
+    renderer:set_request({
+      id = "1-1",
+      action = { id = "org.freedesktop.policykit.exec" },
+    })
+
+    input.read("Password: ", true, function() end, function(text)
+      renderer:set_input(text)
+    end)
+
+    local pasted
+    vim.keymap.set("i", "<C-L>", function()
+      pasted = pcall(vim.api.nvim_paste, "s3cret", true, -1)
+    end, { buffer = renderer.buf })
+
+    local keys = "i"
+      .. vim.api.nvim_replace_termcodes("<C-L>", true, false, true)
+      .. vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
+      .. "q"
+    vim.api.nvim_feedkeys(keys, "xt", false)
+
+    assert.are.equal(false, pasted)
+    local text = table.concat(vim.api.nvim_buf_get_lines(renderer.buf, 0, -1, false), "\n")
+    assert.is_true(text:find("s3cret", 1, true) == nil)
   end)
 end)
