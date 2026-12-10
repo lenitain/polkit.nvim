@@ -193,11 +193,13 @@ The request buffer shows:
 
 The prompt label and the response are separate lines in the request buffer.
 The response line starts at column 0, so an empty response is unambiguous. The
-UI starts in insert mode.
+UI starts in insert mode. `Enter` does not submit; the response is one line.
 
-- `Enter` submits the line. An empty line is a valid empty response and is
-  distinct from cancelling.
-- `q` in normal mode cancels the request.
+- `Esc` returns to normal mode; `:w` or `:wq` submits the current response. An
+  empty response is valid and is distinct from cancelling. The UI stays open
+  after the write to show the PAM result and the next prompt.
+- `:q` or `:q!` cancels the request. `:q` also cancels while the UI is waiting
+  for the daemon to finish a PAM conversation.
 - `Ctrl-U` clears the line; `Ctrl-W` deletes a word; backspace edits.
 - Secret prompts mask every character with `*`; typed characters are recorded
   outside the buffer and never inserted into it.
@@ -262,8 +264,9 @@ The wire protocol is documented in the daemon repository at
 - The polkit cookie is never sent to this plugin.
 - Passwords are read outside the buffer, base64-encoded for the local socket,
   and never written to a file, swap file, register, history or log.
-- The request buffer is a `nofile` scratch buffer with `swapfile=false`,
-  `undolevels=-1` and `bufhidden=wipe`.
+- The request buffer is an `acwrite` scratch buffer. `BufWriteCmd` handles
+  `:w` and `:wq`, so the response never touches a file. It uses
+  `swapfile=false`, `undolevels=-1` and `bufhidden=wipe`.
 - Typed characters are intercepted with `InsertCharPre`; secrets are only
   rendered as `*` and never inserted into the buffer. The UI does not use
   `inputsecret()` because that cannot distinguish an empty response from

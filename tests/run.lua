@@ -16,8 +16,21 @@ require("tests.spec.render_spec")
 require("tests.spec.session_spec")
 require("tests.spec.client_spec")
 
+-- A stray `:q`/`:wq` in a test must not let the process exit 0 before the
+-- summary is printed.
+local finished = false
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  callback = function()
+    if not finished then
+      vim.cmd("cquit 1")
+    end
+  end,
+})
+
 if harness.run() then
+  finished = true
   vim.cmd("qa!")
 else
+  finished = true
   vim.cmd("cquit 1")
 end

@@ -163,6 +163,7 @@ describe("render model", function()
 
     assert.are.equal("Password:", model.lines[model.input_line - 1])
     assert.are.equal("**", model.lines[model.input_line])
+    assert.is_nil(model.lines[model.input_line + 1])
     assert.is_true(model.input_line > 1)
   end)
 
@@ -242,12 +243,13 @@ describe("renderer", function()
     renderer = render.new()
 
     assert.are.equal(renderer.buf, vim.api.nvim_get_current_buf())
-    assert.are.equal("nofile", vim.bo[renderer.buf].buftype)
+    assert.are.equal("acwrite", vim.bo[renderer.buf].buftype)
     assert.are.equal("wipe", vim.bo[renderer.buf].bufhidden)
     assert.are.equal(false, vim.bo[renderer.buf].swapfile)
     assert.are.equal(-1, vim.bo[renderer.buf].undolevels)
     assert.are.equal(false, vim.bo[renderer.buf].modifiable)
     assert.are.equal("polkit", vim.bo[renderer.buf].filetype)
+    assert.is_true(vim.api.nvim_buf_get_name(renderer.buf):find("polkit://request/", 1, true) == 1)
   end)
 
   it("does not run user autocommands for the scratch buffer", function()
@@ -353,6 +355,7 @@ describe("renderer", function()
 
     renderer:set_input("Password:", "")
     assert.is_true(buffer_text(renderer):find("Password:", 1, true) ~= nil)
+    assert.are.equal(false, vim.bo[renderer.buf].modified)
 
     renderer:set_info("Waiting")
     assert.is_true(buffer_text(renderer):find("Waiting", 1, true) ~= nil)

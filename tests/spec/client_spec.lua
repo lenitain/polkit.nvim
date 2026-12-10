@@ -1,6 +1,7 @@
 local assert = require("tests.assert")
 local client = require("polkit.ui.client")
 local config = require("polkit.config")
+local input = require("polkit.ui.input")
 local protocol = require("polkit.protocol")
 
 local uv = vim.uv or vim.loop
@@ -309,6 +310,75 @@ describe("client", function()
     )
     assert.are.equal("1-1", get_message(daemon.messages, "cancel").id)
     assert.are.equal(0, count_messages(daemon.messages, "respond"))
+
+    assert.is_true(vim.wait(3000, function()
+      return vim.bo.filetype ~= "polkit"
+    end))
+  end)
+
+  it("submits with :wq and cancels through QuitPre while running PAM", function()
+    local path = vim.fn.tempname() .. ".sock"
+
+    daemon = start_daemon(path, function(message, peer)
+      local function reply(payload)
+        peer:write(protocol.encode(payload) .. "\n")
+      end
+
+      if message.type == "hello" then
+        reply({
+          type = "auth_request",
+          id = "1-1",
+          action = { id = "org.example.test", message = "Test" },
+          details = {},
+          identities = { { kind = "unix-user", uid = 1000, username = "lenitain" } },
+          attempt = 1,
+          max_attempts = 3,
+          pending = 0,
+        })
+      elseif message.type == "select_identity" then
+        reply({ type = "prompt", id = "1-1", text = "Password:", echo = false })
+      elseif message.type == "cancel" then
+        reply({ type = "done", id = "1-1", result = "cancelled", message = "cancelled" })
+      end
+    end)
+
+    local running = client.run({
+      socket_path = path,
+      exit = false,
+      read_input = input.read,
+    })
+    assert.is_true(running)
+
+    assert.is_true(
+      vim.wait(3000, function()
+        local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+        return text:find("Password:", 1, true) ~= nil
+      end),
+      "client did not show the prompt"
+    )
+
+    local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
+    vim.api.nvim_feedkeys(esc, "xt", false)
+    vim.api.nvim_feedkeys("ibad", "xt", false)
+    vim.api.nvim_feedkeys(esc, "xt", false)
+    vim.api.nvim_feedkeys(":wq\r", "xt", false)
+    assert.is_true(
+      vim.wait(3000, function()
+        return count_messages(daemon.messages, "respond") == 1
+      end),
+      "client did not answer the prompt"
+    )
+
+    vim.api.nvim_exec_autocmds("QuitPre", { buffer = vim.api.nvim_get_current_buf() })
+    assert.is_true(
+      vim.wait(3000, function()
+        return count_messages(daemon.messages, "cancel") == 1
+      end),
+      "QuitPre did not cancel the pending request"
+    )
+
+    assert.are.equal(1, count_messages(daemon.messages, "respond"))
+    assert.are.equal("1-1", get_message(daemon.messages, "cancel").id)
 
     assert.is_true(vim.wait(3000, function()
       return vim.bo.filetype ~= "polkit"

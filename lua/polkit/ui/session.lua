@@ -19,6 +19,9 @@ local M = {}
 ---@field private deps polkit.SessionDeps
 ---@field private display polkit.Config
 ---@field private hooks polkit.Hooks
+---@field private current_id string?
+---@field private cancelled boolean
+---@field private closed boolean
 local Session = {}
 Session.__index = Session
 
@@ -41,12 +44,29 @@ function M.new(deps)
   return setmetatable({
     deps = deps,
     display = deps.display or {},
+    current_id = nil,
+    cancelled = false,
+    closed = false,
     hooks = {
       on_request = hooks.on_request or function() end,
       on_prompt = hooks.on_prompt or function() end,
       on_done = hooks.on_done or function() end,
     },
   }, Session)
+end
+
+---Cancel the current request.
+---
+---This works both while input is being read and while the daemon is running
+---the PAM conversation, so the UI can dismiss the dialog at any point.
+function Session:cancel()
+  if self.closed or self.cancelled or not self.current_id then
+    return
+  end
+
+  self.cancelled = true
+  self:_hook("on_done", "cancelled", "the user cancelled authentication")
+  self.deps.cancel(self.current_id)
 end
 
 ---@param name string
@@ -60,6 +80,8 @@ end
 ---@param result string
 ---@param message string?
 function Session:_finish(result, message)
+  self.closed = true
+  self.current_id = nil
   self.deps.render:set_done(result, message)
   self:_hook("on_done", result, message)
   self.deps.finish()
@@ -92,8 +114,7 @@ function Session:_auth_request(message)
   self.deps.read_input(prompt_label("Authenticate as [1]:"), false, function(choice)
     render:clear_input()
     if choice == nil then
-      self:_hook("on_done", "cancelled", "the user cancelled authentication")
-      self.deps.cancel(id)
+      self:cancel()
       return
     end
 
@@ -128,8 +149,7 @@ function Session:_prompt(message)
   self.deps.read_input(prompt_label(message.text), secret, function(value)
     render:clear_input()
     if value == nil then
-      self:_hook("on_done", "cancelled", "the user cancelled authentication")
-      self.deps.cancel(id)
+      self:cancel()
       return
     end
 
@@ -153,6 +173,10 @@ function Session:handle(message)
   if invalid then
     self:_finish("error", "invalid daemon message: " .. invalid)
     return
+  end
+
+  if type(message.id) == "string" then
+    self.current_id = message.id
   end
 
   if message.type == "auth_request" then

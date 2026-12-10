@@ -28,12 +28,16 @@ end
 function M.create()
   return without_autocmds(function()
     local buf = vim.api.nvim_create_buf(false, true)
-    vim.bo[buf].buftype = "nofile"
+    vim.bo[buf].buftype = "acwrite"
     vim.bo[buf].bufhidden = "wipe"
     vim.bo[buf].swapfile = false
     vim.bo[buf].undolevels = -1
     vim.bo[buf].modifiable = false
     vim.bo[buf].filetype = "polkit"
+    -- `acwrite` gives the buffer a write command without a file; the name is
+    -- required for `:w` to reach BufWriteCmd. A plain `nofile` buffer refuses
+    -- the write before the autocommand runs.
+    vim.api.nvim_buf_set_name(buf, "polkit://request/" .. buf)
 
     local win = vim.api.nvim_get_current_win()
     local previous_buf = vim.api.nvim_win_get_buf(win)

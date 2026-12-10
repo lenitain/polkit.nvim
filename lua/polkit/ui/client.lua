@@ -39,6 +39,7 @@ function M.run(opts)
   local display = config.get()
   local renderer = ui.render.new(display)
   local hooks = display.hooks or {}
+  local read_input = opts.read_input or ui.input.read
   local finished = false
   local tx
 
@@ -97,6 +98,9 @@ function M.run(opts)
   end
 
   local function cancel(id)
+    if not id then
+      return
+    end
     send({ type = "cancel", id = id })
     if finished then
       return
@@ -146,9 +150,35 @@ function M.run(opts)
     render = renderer,
     display = display,
     send = send,
-    read_input = opts.read_input or ui.input.read,
+    read_input = read_input,
     cancel = cancel,
     finish = quit,
+  })
+
+  ---Writing the buffer submits the active prompt. `:wq` is rewritten to
+  ---`:write` so the UI stays open for the PAM result and the next prompt.
+  vim.api.nvim_create_autocmd("BufWriteCmd", {
+    buffer = renderer.buf,
+    callback = function()
+      ui.input.submit()
+    end,
+  })
+  vim.cmd("cnoreabbrev <buffer> wq write")
+
+  ---Cancel through the active input reader when it is reading, otherwise
+  ---cancel the request while the daemon runs PAM. `:q` keeps the same meaning
+  ---for the whole request, including the wait between attempts.
+  vim.api.nvim_create_autocmd("QuitPre", {
+    buffer = renderer.buf,
+    callback = function()
+      if finished then
+        return
+      end
+      if ui.input.cancel() then
+        return
+      end
+      session_state:cancel()
+    end,
   })
 
   tx:connect(socket_path, function(err)

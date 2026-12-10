@@ -343,8 +343,6 @@ function M.build(state)
     end
     input_line = #lines + 1
     push(state.input or "", "PolkitPrompt")
-    push("")
-    push("Enter submit · q cancel", "PolkitPrompt")
   end
 
   return { lines = lines, highlights = highlights, input_line = input_line }
@@ -390,6 +388,9 @@ function Renderer:render()
   vim.bo[self.buf].modifiable = true
   vim.api.nvim_buf_set_lines(self.buf, 0, -1, false, model.lines)
   vim.bo[self.buf].modifiable = false
+  -- The buffer is a display for one response. Keep it unmodified so `:q`
+  -- closes the dialog without Vim's unsaved-changes prompt.
+  vim.bo[self.buf].modified = false
 
   vim.api.nvim_buf_clear_namespace(self.buf, ns, 0, -1)
   for _, highlight in ipairs(model.highlights) do
