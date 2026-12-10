@@ -73,15 +73,18 @@ local function fake_renderer()
     table.insert(self.events, "done")
   end
 
+  function renderer:set_prompt(prompt)
+    self.input_prompt = prompt
+    table.insert(self.events, prompt and "prompt" or "prompt_clear")
+  end
+
   function renderer:clear_input()
     self.input_prompt = nil
-    self.input = nil
     table.insert(self.events, "clear_input")
   end
 
-  function renderer:set_input(prompt, text)
+  function renderer:set_input(prompt, _)
     self.input_prompt = prompt
-    self.input = text
     table.insert(self.events, "input")
   end
 
@@ -104,12 +107,12 @@ local function harness(read_input, display)
     send = function(message)
       table.insert(state.sent, message)
     end,
-    read_input = function(prompt, secret, on_done, on_change)
+    read_input = function(renderer, prompt, secret, on_done)
       table.insert(state.prompts, { prompt = prompt, secret = secret })
-      if on_change then
-        on_change(prompt, "")
-      end
-      on_done(read_input(prompt, secret))
+      renderer:set_prompt(prompt)
+      local value = read_input(prompt, secret)
+      renderer:set_prompt(nil)
+      on_done(value)
     end,
     cancel = function(id)
       table.insert(state.cancelled, id)

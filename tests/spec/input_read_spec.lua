@@ -6,7 +6,6 @@ local session = require("polkit.ui.session")
 
 describe("input.read", function()
   local previous_buf
-  local buf
   local renderer
 
   local function esc()
@@ -16,45 +15,40 @@ describe("input.read", function()
   ---@param keys string
   local function feed(keys)
     vim.api.nvim_feedkeys(keys, "xt", false)
+    vim.wait(80)
   end
 
-  ---Bind the editor contract that the client installs on the UI buffer.
-  ---@param buffer integer
-  local function bind_write(buffer)
-    vim.api.nvim_create_autocmd("BufWriteCmd", {
-      buffer = buffer,
-      callback = function()
-        input.submit()
-      end,
-    })
-    vim.api.nvim_buf_call(buffer, function()
-      vim.cmd("cnoreabbrev <buffer> wq write")
-    end)
+  ---Bind the editor contract that the client installs on both surfaces.
+  ---@param instance polkit.Renderer
+  local function bind_write(instance)
+    for _, buf in ipairs({ instance.surface.info_buf, instance.surface.input_buf }) do
+      vim.api.nvim_create_autocmd("BufWriteCmd", {
+        buffer = buf,
+        callback = function()
+          input.submit()
+        end,
+      })
+      vim.api.nvim_buf_call(buf, function()
+        vim.cmd("cnoreabbrev <buffer> wq write")
+        vim.cmd("cnoreabbrev <buffer> q q!")
+      end)
+    end
   end
 
   before_each(function()
     previous_buf = vim.api.nvim_get_current_buf()
-    buf = vim.api.nvim_create_buf(false, true)
-    vim.api.nvim_buf_set_name(buf, "polkit://test/" .. buf)
-    vim.bo[buf].buftype = "acwrite"
-    vim.bo[buf].swapfile = false
-    vim.bo[buf].undolevels = -1
-    vim.api.nvim_set_current_buf(buf)
-    bind_write(buf)
+    renderer = nil
   end)
 
   after_each(function()
-    input.cancel()
+    input.abort()
     if renderer then
       renderer:close()
       renderer = nil
     end
-    pcall(vim.api.nvim_del_augroup_by_name, "polkit_input")
-    if vim.api.nvim_buf_is_valid(buf) then
-      vim.api.nvim_buf_delete(buf, { force = true })
-    end
     if vim.api.nvim_buf_is_valid(previous_buf) then
-      vim.api.nvim_set_current_buf(previous_buf)
+      pcall(vim.api.nvim_win_set_buf, 0, previous_buf)
+      pcall(vim.api.nvim_buf_delete, previous_buf, { force = true })
     end
   end)
 
@@ -63,7 +57,7 @@ describe("input.read", function()
   ---@return table[]
   local function start_prompt_session(prompt)
     renderer = render.new()
-    bind_write(renderer.buf)
+    bind_write(renderer)
     local sent = {}
     local instance = session.new({
       render = renderer,
@@ -91,17 +85,25 @@ describe("input.read", function()
     return sent
   end
 
-  ---@return string?
-  ---@return string?
-  local function cursor_lines()
-    local line_number = vim.fn.line(".")
-    local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-    return lines[line_number - 1], lines[line_number]
+  ---@param instance polkit.Renderer
+  ---@return string
+  local function info_text(instance)
+    local surface = instance.surface
+    return table.concat(vim.api.nvim_buf_get_lines(surface.info_buf, 0, -1, false), "\n")
+  end
+
+  ---@param instance polkit.Renderer
+  ---@return string
+  local function input_text(instance)
+    local surface = instance.surface
+    return vim.api.nvim_buf_get_lines(surface.input_buf, 0, 1, false)[1] or ""
   end
 
   it("submits typed characters with :wq", function()
     local value
-    input.read("Password:", true, function(result)
+    renderer = render.new()
+    bind_write(renderer)
+    input.read(renderer, "Password:", true, function(result)
       value = result
     end)
 
@@ -109,13 +111,14 @@ describe("input.read", function()
     feed(esc() .. ":wq\r")
 
     assert.are.equal("abc", value)
-    local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-    assert.is_true(table.concat(lines, "\n"):find("abc", 1, true) == nil)
+    assert.is_true(input_text(renderer):find("abc", 1, true) == nil)
   end)
 
   it("submits typed characters with :w", function()
     local value
-    input.read("Password:", true, function(result)
+    renderer = render.new()
+    bind_write(renderer)
+    input.read(renderer, "Password:", true, function(result)
       value = result
     end)
 
@@ -127,7 +130,9 @@ describe("input.read", function()
 
   it("submits an empty response", function()
     local value = "sentinel"
-    input.read("Password:", true, function(result)
+    renderer = render.new()
+    bind_write(renderer)
+    input.read(renderer, "Password:", true, function(result)
       value = result
     end)
 
@@ -139,11 +144,13 @@ describe("input.read", function()
 
   it("does not submit on Enter", function()
     local submitted = false
-    input.read("Password:", true, function()
+    renderer = render.new()
+    bind_write(renderer)
+    input.read(renderer, "Password:", true, function()
       submitted = true
     end)
 
-    feed("iabc\r")
+    feed("i" .. vim.api.nvim_replace_termcodes("<CR>", true, false, true))
     assert.are.equal(false, submitted)
 
     feed(esc() .. ":w\r")
@@ -152,7 +159,9 @@ describe("input.read", function()
 
   it("keeps Esc as a mode switch", function()
     local cancelled = false
-    input.read("Password:", true, function(result)
+    renderer = render.new()
+    bind_write(renderer)
+    input.read(renderer, "Password:", true, function(result)
       cancelled = result == nil
     end)
 
@@ -168,37 +177,37 @@ describe("input.read", function()
     assert.are.equal(true, cancelled)
   end)
 
-  it("starts insert mode in the request buffer", function()
+  it("starts on the response buffer", function()
     renderer = render.new()
-    bind_write(renderer.buf)
+    bind_write(renderer)
     renderer:set_request({
       id = "1-1",
       action = { id = "org.freedesktop.policykit.exec" },
     })
 
     local value
-    local ok, err = pcall(input.read, "Password:", true, function(result)
+    local ok, err = pcall(input.read, renderer, "Password:", true, function(result)
       value = result
-    end, function(prompt, text)
-      renderer:set_input(prompt, text)
     end)
     assert.is_true(ok, tostring(err))
+
+    assert.are.equal(renderer.surface.input_buf, vim.api.nvim_get_current_buf())
 
     feed("iabc")
     feed(esc() .. ":w\r")
     assert.are.equal("abc", value)
   end)
 
-  it("puts the response below a prompt without a trailing space", function()
+  it("renders the prompt on the information surface", function()
     local sent = start_prompt_session("Password:")
 
     feed("iabc")
     vim.wait(1000, function()
-      return vim.api.nvim_get_current_line() == "abc"
+      return input_text(renderer) == "abc"
     end)
-    local prompt, input_line = cursor_lines()
-    assert.are.equal("Password:", prompt)
-    assert.are.equal("abc", input_line)
+    assert.is_true(info_text(renderer):find("Password:", 1, true) ~= nil)
+    assert.is_true(info_text(renderer):find("Password: ", 1, true) == nil)
+    assert.are.equal("abc", input_text(renderer))
 
     feed(esc() .. ":w\r")
     assert.are.equal("abc", protocol.decode_secret(sent[#sent].value))
@@ -209,51 +218,62 @@ describe("input.read", function()
 
     feed("iabc")
     vim.wait(1000, function()
-      return vim.api.nvim_get_current_line() == "abc"
+      return input_text(renderer) == "abc"
     end)
-    local prompt, input_line = cursor_lines()
-    assert.are.equal("Password:", prompt)
-    assert.are.equal("abc", input_line)
+    assert.is_true(info_text(renderer):find("Password:", 1, true) ~= nil)
+    assert.is_true(info_text(renderer):find("Password: ", 1, true) == nil)
 
     feed(esc() .. ":w\r")
     assert.are.equal("abc", protocol.decode_secret(sent[#sent].value))
   end)
 
-  it("rejects paste while the prompt is active", function()
+  it("masks non-typed insertion through the buffer change sync", function()
     renderer = render.new()
-    bind_write(renderer.buf)
-    renderer:set_request({
-      id = "1-1",
-      action = { id = "org.freedesktop.policykit.exec" },
-    })
-
-    input.read("Password:", true, function() end, function(prompt, text)
-      renderer:set_input(prompt, text)
+    bind_write(renderer)
+    local value
+    input.read(renderer, "Password:", true, function(result)
+      value = result
     end)
 
-    local pasted
-    vim.keymap.set("i", "<C-L>", function()
-      pasted = pcall(vim.api.nvim_paste, "s3cret", true, -1)
-    end, { buffer = renderer.buf })
+    feed("i")
+    vim.api.nvim_buf_set_lines(renderer.surface.input_buf, 0, -1, false, { "s3cret" })
+    vim.wait(200, function()
+      return input_text(renderer) == "******"
+    end)
+    assert.are.equal("******", input_text(renderer))
 
-    local keys = "i" .. vim.api.nvim_replace_termcodes("<C-L>", true, false, true) .. esc()
-    feed(keys)
+    feed(esc() .. ":w\r")
+    assert.are.equal("s3cret", value)
+  end)
 
-    assert.are.equal(false, pasted)
-    local text = table.concat(vim.api.nvim_buf_get_lines(renderer.buf, 0, -1, false), "\n")
-    assert.is_true(text:find("s3cret", 1, true) == nil)
+  it("does not record typed secret input into a macro register", function()
+    local value
+    renderer = render.new()
+    bind_write(renderer)
+    input.read(renderer, "Password:", true, function(result)
+      value = result
+    end)
+
+    feed("qa")
+    feed("iabc")
+    feed(esc() .. ":w\r")
+
+    assert.are.equal("abc", value)
+    assert.is_true(vim.fn.getreg("a"):find("abc", 1, true) == nil)
   end)
 
   it("reads a second prompt after the first one is submitted", function()
     local first
-    input.read("Password:", true, function(result)
+    renderer = render.new()
+    bind_write(renderer)
+    input.read(renderer, "Password:", true, function(result)
       first = result
     end)
     feed("iabc")
     feed(esc() .. ":w\r")
 
     local second
-    input.read("Password:", true, function(result)
+    input.read(renderer, "Password:", true, function(result)
       second = result
     end)
     feed("idef")

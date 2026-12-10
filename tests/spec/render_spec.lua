@@ -158,20 +158,18 @@ describe("render model", function()
     assert.is_true(output:find("Authenticated", 1, true) ~= nil)
   end)
 
-  it("renders the prompt above the input line", function()
-    local model = render.build({ request = request(), input_prompt = "Password:", input = "**" })
+  it("renders the prompt label on the information surface", function()
+    local model = render.build({ request = request(), input_prompt = "Password:" })
 
-    assert.are.equal("Password:", model.lines[model.input_line - 1])
-    assert.are.equal("**", model.lines[model.input_line])
-    assert.is_nil(model.lines[model.input_line + 1])
-    assert.is_true(model.input_line > 1)
+    assert.are.equal("Password:", model.lines[#model.lines])
+    assert.is_nil(model.input_line)
   end)
 
-  it("keeps an empty input line when nothing is typed", function()
-    local model = render.build({ request = request(), input_prompt = "Password:", input = "" })
+  it("omits the response line from the information model", function()
+    local model = render.build({ request = request(), input_prompt = "Password:" })
 
-    assert.are.equal("Password:", model.lines[model.input_line - 1])
-    assert.are.equal("", model.lines[model.input_line])
+    assert.are.equal("Password:", model.lines[#model.lines])
+    assert.is_nil(model.lines[#model.lines + 1])
   end)
 
   it("handles null process, action and details fields", function()
@@ -292,6 +290,21 @@ describe("renderer", function()
     renderer:close()
   end)
 
+  it("keeps statuslines hidden while open and restores them on close", function()
+    local previous = vim.o.laststatus
+    vim.o.laststatus = 3
+
+    renderer = render.new()
+    assert.are.equal(0, vim.o.laststatus)
+
+    vim.o.laststatus = 2
+    assert.are.equal(0, vim.o.laststatus)
+
+    renderer:close()
+    assert.are.equal(3, vim.o.laststatus)
+    vim.o.laststatus = previous
+  end)
+
   it("renders every final state", function()
     renderer = render.new()
     renderer:set_request(request())
@@ -366,22 +379,21 @@ describe("renderer", function()
     assert.is_true(output:find("Attempt 2/3", 1, true) ~= nil)
   end)
 
-  it("puts the cursor on the response line", function()
+  it("keeps the response buffer separate from the information buffer", function()
     renderer = render.new()
     renderer:set_request(request())
 
     renderer:set_input("Password:", "")
-    assert.are.equal("", vim.api.nvim_get_current_line())
-    assert.are.equal(0, vim.api.nvim_win_get_cursor(0)[2])
+    assert.is_true(buffer_text(renderer):find("Password:", 1, true) ~= nil)
+    assert.are.equal("", vim.api.nvim_buf_get_lines(renderer.surface.input_buf, 0, 1, false)[1])
 
-    renderer:set_input("Password:", "**")
-    local line_number = vim.fn.line(".")
-    local lines = vim.api.nvim_buf_get_lines(renderer.buf, 0, -1, false)
-    assert.are.equal("Password:", lines[line_number - 1])
-    assert.are.equal("**", vim.api.nvim_get_current_line())
+    vim.bo[renderer.surface.input_buf].modifiable = true
+    vim.api.nvim_buf_set_lines(renderer.surface.input_buf, 0, -1, false, { "**" })
+    assert.is_true(buffer_text(renderer):find("**", 1, true) == nil)
+    assert.are.equal("**", vim.api.nvim_buf_get_lines(renderer.surface.input_buf, 0, 1, false)[1])
 
     renderer:clear_input()
     assert.is_true(buffer_text(renderer):find("Password:", 1, true) == nil)
-    assert.is_true(buffer_text(renderer):find("**", 1, true) == nil)
+    assert.are.equal("**", vim.api.nvim_buf_get_lines(renderer.surface.input_buf, 0, 1, false)[1])
   end)
 end)

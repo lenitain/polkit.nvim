@@ -97,6 +97,20 @@ local function count_messages(messages, kind)
   return count
 end
 
+---Return the text of the read-only request surface.
+---@return string
+local function request_text()
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if
+      vim.api.nvim_buf_is_valid(buf)
+      and vim.api.nvim_buf_get_name(buf):find("polkit://request/", 1, true) == 1
+    then
+      return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+    end
+  end
+  return ""
+end
+
 ---@param messages table[]
 ---@param kind string
 ---@return table
@@ -148,11 +162,8 @@ describe("client", function()
     local running = client.run({
       socket_path = path,
       exit = false,
-      read_input = function(prompt, secret, on_done, on_change)
+      read_input = function(_, prompt, secret, on_done)
         table.insert(prompts, { prompt = prompt, secret = secret })
-        if on_change then
-          on_change(prompt, "")
-        end
         on_done("hunter2")
       end,
     })
@@ -240,13 +251,10 @@ describe("client", function()
     local running = client.run({
       socket_path = path,
       exit = false,
-      read_input = function(prompt, secret, on_done, on_change)
+      read_input = function(_, prompt, _, on_done)
         answer_index = answer_index + 1
         prompts[answer_index] = prompt
         buffers[answer_index] = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-        if on_change then
-          on_change(prompt, "")
-        end
         on_done(answers[answer_index])
       end,
     })
@@ -296,7 +304,7 @@ describe("client", function()
     local running = client.run({
       socket_path = path,
       exit = false,
-      read_input = function(_, _, on_done)
+      read_input = function(_, _, _, on_done)
         on_done(nil)
       end,
     })
@@ -351,8 +359,7 @@ describe("client", function()
 
     assert.is_true(
       vim.wait(3000, function()
-        local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-        return text:find("Password:", 1, true) ~= nil
+        return request_text():find("Password:", 1, true) ~= nil
       end),
       "client did not show the prompt"
     )

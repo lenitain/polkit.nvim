@@ -1,4 +1,4 @@
-local buffer = require("polkit.ui.buffer")
+local surface = require("polkit.ui.surface")
 local highlights = require("polkit.ui.highlights")
 
 local M = {}
@@ -13,12 +13,10 @@ local ns = highlights.namespace()
 ---@field done string?
 ---@field done_hl string?
 ---@field input_prompt string?
----@field input string?
 
 ---@class polkit.RenderModel
 ---@field lines string[]
 ---@field highlights table<integer, table>
----@field input_line integer?
 
 ---@param value any
 ---@return boolean
@@ -335,37 +333,36 @@ function M.build(state)
     push(state.done, state.done_hl or "PolkitInfo")
   end
 
-  local input_line
   if state.input_prompt ~= nil then
     begin_block()
     if state.input_prompt ~= "" then
       push(state.input_prompt, "PolkitPrompt")
     end
-    input_line = #lines + 1
-    push(state.input or "", "PolkitPrompt")
   end
 
-  return { lines = lines, highlights = highlights, input_line = input_line }
+  return { lines = lines, highlights = highlights }
 end
 
 ---@class polkit.Renderer : polkit.RenderState
 ---@field buf integer
 ---@field win integer
 ---@field previous_buf integer
+---@field surface polkit.Surface
 local Renderer = {}
 Renderer.__index = Renderer
 
----Create a scratch buffer and switch the current window to it.
+---Create the information surface and the response surface.
 ---@param display polkit.Config?
 ---@return polkit.Renderer
 function M.new(display)
   highlights.define()
-  local handle = buffer.create()
+  local handle = surface.new()
 
   return setmetatable({
-    buf = handle.buf,
-    win = handle.win,
+    buf = handle.info_buf,
+    win = handle.info_win,
     previous_buf = handle.previous_buf,
+    surface = handle,
     request = nil,
     display = display or {},
     status = nil,
@@ -374,7 +371,6 @@ function M.new(display)
     done = nil,
     done_hl = nil,
     input_prompt = nil,
-    input = nil,
   }, Renderer)
 end
 
@@ -384,12 +380,16 @@ function Renderer:render()
   end
 
   local model = M.build(self)
+  local cursor
+  if vim.api.nvim_win_is_valid(self.win) then
+    cursor = vim.api.nvim_win_get_cursor(self.win)
+  end
 
   vim.bo[self.buf].modifiable = true
   vim.api.nvim_buf_set_lines(self.buf, 0, -1, false, model.lines)
   vim.bo[self.buf].modifiable = false
-  -- The buffer is a display for one response. Keep it unmodified so `:q`
-  -- closes the dialog without Vim's unsaved-changes prompt.
+  -- The information buffer is a display. Keep it unmodified so `:q` closes
+  -- the dialog without Vim's unsaved-changes prompt.
   vim.bo[self.buf].modified = false
 
   vim.api.nvim_buf_clear_namespace(self.buf, ns, 0, -1)
@@ -397,9 +397,10 @@ function Renderer:render()
     vim.api.nvim_buf_add_highlight(self.buf, ns, highlight[2], highlight[1], 0, -1)
   end
 
-  if model.input_line and vim.api.nvim_win_is_valid(self.win) then
-    local text = model.lines[model.input_line] or ""
-    pcall(vim.api.nvim_win_set_cursor, self.win, { model.input_line, #text })
+  if cursor and vim.api.nvim_win_is_valid(self.win) then
+    local line = math.max(1, math.min(cursor[1], #model.lines))
+    local text = model.lines[line] or ""
+    pcall(vim.api.nvim_win_set_cursor, self.win, { line, math.min(cursor[2], #text) })
   end
 end
 
@@ -412,7 +413,6 @@ function Renderer:set_request(request)
   self.status = nil
   self.done = nil
   self.input_prompt = nil
-  self.input = nil
   self:render()
 end
 
@@ -474,7 +474,7 @@ function Renderer:set_done(result, message)
   self.done = labels[result] or tostring(result or "unknown")
   self.done_hl = result == "success" and "PolkitInfo" or "PolkitError"
   self.input_prompt = nil
-  self.input = nil
+  self.surface:deactivate_input()
   if type(message) == "string" then
     local text = vim.trim(message)
     if text ~= "" then
@@ -484,23 +484,35 @@ function Renderer:set_done(result, message)
   self:render()
 end
 
----Show the prompt label and the current input display on separate lines.
----@param prompt string
----@param text string
-function Renderer:set_input(prompt, text)
+---Show the prompt label in the information buffer.
+---@param prompt string?
+function Renderer:set_prompt(prompt)
   self.input_prompt = prompt
-  self.input = text
   self:render()
+
+  -- Keep the prompt label visible when the request information is longer than
+  -- the window. The response buffer is focused separately by input.read.
+  if prompt ~= nil and self.buf and vim.api.nvim_buf_is_valid(self.buf) then
+    local lines = vim.api.nvim_buf_get_lines(self.buf, 0, -1, false)
+    if vim.api.nvim_win_is_valid(self.win) then
+      pcall(vim.api.nvim_win_set_cursor, self.win, { math.max(1, #lines), 0 })
+    end
+  end
+end
+
+---Compatibility wrapper for callers that only know the old API.
+---@param prompt string
+---@param _ string?
+function Renderer:set_input(prompt, _)
+  self:set_prompt(prompt)
 end
 
 function Renderer:clear_input()
-  self.input_prompt = nil
-  self.input = nil
-  self:render()
+  self:set_prompt(nil)
 end
 
 function Renderer:close()
-  buffer.close(self)
+  self.surface:close()
 end
 
 M.Renderer = Renderer

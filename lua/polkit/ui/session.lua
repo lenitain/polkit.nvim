@@ -3,9 +3,9 @@ local validate = require("polkit.validate")
 
 local M = {}
 
----Read one response line. `prompt` is a label shown on its own line;
----`on_change` receives the prompt and the current display.
----@alias polkit.ReadInput fun(prompt: string, secret: boolean, on_done: fun(value: string?), on_change: fun(prompt: string, text: string)?)
+---Read one response line. `prompt` is a label shown in the information
+---surface; the response buffer is owned by the input reader.
+---@alias polkit.ReadInput fun(renderer: polkit.Renderer, prompt: string, secret: boolean, on_done: fun(value: string?))
 
 ---@class polkit.SessionDeps
 ---@field render polkit.Renderer
@@ -111,8 +111,7 @@ function Session:_auth_request(message)
     return
   end
 
-  self.deps.read_input(prompt_label("Authenticate as [1]:"), false, function(choice)
-    render:clear_input()
+  self.deps.read_input(render, prompt_label("Authenticate as [1]:"), false, function(choice)
     if choice == nil then
       self:cancel()
       return
@@ -130,8 +129,6 @@ function Session:_auth_request(message)
       id = id,
       uid = identity.uid,
     })
-  end, function(prompt, text)
-    render:set_input(prompt, text)
   end)
 end
 
@@ -146,8 +143,7 @@ function Session:_prompt(message)
 
   local id = message.id
   local secret = not message.echo
-  self.deps.read_input(prompt_label(message.text), secret, function(value)
-    render:clear_input()
+  self.deps.read_input(render, prompt_label(message.text), secret, function(value)
     if value == nil then
       self:cancel()
       return
@@ -159,8 +155,6 @@ function Session:_prompt(message)
       value = protocol.encode_secret(value),
     })
     render:set_info("Waiting for authentication…")
-  end, function(prompt, text)
-    render:set_input(prompt, text)
   end)
 end
 

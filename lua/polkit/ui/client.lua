@@ -24,6 +24,13 @@ local CLOSE_DELAY_MS = 200
 function M.run(opts)
   opts = opts or {}
   local exit_on_done = opts.exit ~= false
+  if exit_on_done then
+    -- The daemon starts one UI process per request. Disable ShaDa and command
+    -- history so an Ex command typed on the response line cannot persist the
+    -- secret outside this process.
+    vim.o.shada = ""
+    vim.o.history = 0
+  end
   local socket_path = opts.socket_path or vim.env.POLKIT_AGENTD_SOCKET
   if not socket_path or socket_path == "" then
     vim.notify(
@@ -60,6 +67,7 @@ function M.run(opts)
       return
     end
     finished = true
+    ui.input.abort()
     if tx then
       tx:close()
     end
@@ -155,31 +163,53 @@ function M.run(opts)
     finish = quit,
   })
 
-  ---Writing the buffer submits the active prompt. `:wq` is rewritten to
+  ---Writing either surface submits the active prompt. `:wq` is rewritten to
   ---`:write` so the UI stays open for the PAM result and the next prompt.
-  vim.api.nvim_create_autocmd("BufWriteCmd", {
-    buffer = renderer.buf,
-    callback = function()
-      ui.input.submit()
-    end,
-  })
-  vim.cmd("cnoreabbrev <buffer> wq write")
+  ---`:q` is rewritten to `:q!` so an edited response line closes without the
+  ---unsaved-changes prompt; `QuitPre` turns it into cancellation.
+  for _, buf in ipairs({ renderer.surface.info_buf, renderer.surface.input_buf }) do
+    vim.api.nvim_create_autocmd("BufWriteCmd", {
+      buffer = buf,
+      callback = function()
+        ui.input.submit()
+      end,
+    })
+    vim.api.nvim_buf_call(buf, function()
+      vim.cmd("cnoreabbrev <buffer> wq write")
+      vim.cmd("cnoreabbrev <buffer> q q!")
+    end)
+  end
 
   ---Cancel through the active input reader when it is reading, otherwise
   ---cancel the request while the daemon runs PAM. `:q` keeps the same meaning
   ---for the whole request, including the wait between attempts.
-  vim.api.nvim_create_autocmd("QuitPre", {
-    buffer = renderer.buf,
-    callback = function()
-      if finished then
-        return
-      end
-      if ui.input.cancel() then
-        return
-      end
-      session_state:cancel()
-    end,
-  })
+  local function cancel_ui()
+    if finished then
+      return
+    end
+    if ui.input.cancel() then
+      return
+    end
+    session_state:cancel()
+  end
+
+  for _, buf in ipairs({ renderer.surface.info_buf, renderer.surface.input_buf }) do
+    vim.api.nvim_create_autocmd("QuitPre", {
+      buffer = buf,
+      callback = cancel_ui,
+    })
+    vim.api.nvim_create_autocmd("BufWipeout", {
+      buffer = buf,
+      callback = cancel_ui,
+    })
+  end
+
+  for _, win in ipairs({ renderer.surface.info_win, renderer.surface.input_win }) do
+    vim.api.nvim_create_autocmd("WinClosed", {
+      pattern = tostring(win),
+      callback = cancel_ui,
+    })
+  end
 
   tx:connect(socket_path, function(err)
     if err then
