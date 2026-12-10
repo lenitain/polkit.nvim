@@ -46,8 +46,9 @@ caches passwords.
 
 ## Status
 
-The plugin implements UI protocol version 1 for Neovim 0.13 and newer. It works
-without `setup()`; `setup()` only changes display fields and lifecycle hooks.
+Version 0.1.0 implements UI protocol version 1 for Neovim 0.13 and newer. It
+works without `setup()`; `setup()` only changes display fields and lifecycle
+hooks.
 The daemon starts the configured UI command per request, so the plugin does not
 start itself.
 
