@@ -64,3 +64,4 @@ The project is MIT licensed.
   verification, updating and removal.
 - [DESIGN.md](docs/DESIGN.md) explains the UI model, the security boundaries
   and the intended direction.
+- [CHANGELOG.md](docs/CHANGELOG.md) records notable changes.
