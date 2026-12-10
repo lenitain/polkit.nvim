@@ -1,6 +1,6 @@
 local M = {}
 
-local uv = vim.uv or vim.loop
+local uv = vim.uv
 
 ---@class polkit.TransportCallbacks
 ---@field on_line fun(line: string)

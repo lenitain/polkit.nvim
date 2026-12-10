@@ -4,7 +4,7 @@ local ui = require("polkit.ui")
 
 local M = {}
 
-local uv = vim.uv or vim.loop
+local uv = vim.uv
 
 -- Keep the final state on screen for a moment before the scratch buffer is
 -- closed. The daemon starts one UI process per request.

@@ -4,7 +4,7 @@ local config = require("polkit.config")
 local input = require("polkit.ui.input")
 local protocol = require("polkit.protocol")
 
-local uv = vim.uv or vim.loop
+local uv = vim.uv
 
 ---@param path string
 ---@param on_message fun(message: table, peer: table)

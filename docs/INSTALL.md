@@ -7,7 +7,7 @@ the repository root unless stated otherwise.
 
 ## Requirements
 
-- Neovim 0.10 or newer. The test matrix covers 0.10, 0.11, 0.12 and nightly.
+- Neovim 0.13 or newer.
 - `polkit-agentd`, installed and started as described in its
   [install guide](https://github.com/lenitain/polkit-agentd/blob/main/docs/INSTALL.md).
 - A terminal emulator that the daemon can start. The daemon starts the UI
@@ -16,7 +16,7 @@ the repository root unless stated otherwise.
   artifacts and no build step.
 
 The plugin uses `vim.json`, `vim.base64` and `vim.uv`; all are available in
-Neovim 0.10.
+Neovim 0.13.
 
 ## How the plugin gets loaded
 
@@ -158,7 +158,7 @@ In a normal editor:
 :checkhealth polkit
 ```
 
-It should report Neovim 0.10 or newer, the required Lua modules, a loadable
+It should report Neovim 0.13 or newer, the required Lua modules, a loadable
 plugin and whether lazy.nvim is available. In a normal editor,
 `POLKIT_AGENTD_SOCKET` is expected to be unset; the health check reports that as
 information, not an error.

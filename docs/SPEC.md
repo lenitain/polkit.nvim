@@ -22,7 +22,7 @@ installation, see [INSTALL.md](INSTALL.md); for the wire protocol, see
 
 You need:
 
-- Neovim 0.10 or newer;
+- Neovim 0.13 or newer;
 - a running `polkit-agentd` in the same login session;
 - the plugin installed and loadable when the daemon starts Neovim.
 
@@ -199,7 +199,7 @@ register.
 
 `:checkhealth polkit` reports:
 
-- Neovim 0.10 or newer;
+- Neovim 0.13 or newer;
 - `vim.json`, `vim.base64` and `vim.uv` availability;
 - `POLKIT_AGENTD_SOCKET` presence, path type and socket mode;
 - whether the plugin is loadable;

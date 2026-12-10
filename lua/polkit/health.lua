@@ -1,4 +1,4 @@
-local uv = vim.uv or vim.loop
+local uv = vim.uv
 
 local M = {}
 
@@ -11,10 +11,10 @@ end
 function M.check()
   vim.health.start("polkit.nvim")
 
-  if vim.fn.has("nvim-0.10") == 1 then
-    vim.health.ok("Neovim >= 0.10")
+  if vim.fn.has("nvim-0.13") == 1 then
+    vim.health.ok("Neovim >= 0.13")
   else
-    vim.health.error("polkit.nvim requires Neovim >= 0.10")
+    vim.health.error("polkit.nvim requires Neovim >= 0.13")
   end
 
   if vim.json and vim.base64 and vim.uv then
