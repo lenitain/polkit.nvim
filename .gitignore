@@ -1,2 +1,19 @@
+# Neovim logs
 *.log
-.deps
+
+# Generated help tags
+doc/tags
+
+# Test dependencies and artifacts
+.deps/
+.tests/
+
+# Editor/IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# macOS metadata
+.DS_Store

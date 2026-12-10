@@ -220,8 +220,6 @@ the daemon and plugin versions together.
    configuration.
 3. Point the daemon at another frontend, or stop and remove the daemon. If you
    remove the daemon, restore the previous polkit agent first.
-4. Remove any reference to the deprecated `bin/polkit-nvim-ui` shim from
-   `ui.command`.
 
 The plugin has no data directory, cache, database or daemon-side state to
 remove. Authentication state lives in `polkit-agentd` and ends with the
