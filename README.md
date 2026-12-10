@@ -193,9 +193,9 @@ The information buffer shows:
 
 The request information and the response are separate buffers. The information
 buffer is read-only and shows the prompt label; the response buffer is a
-one-line, normally editable buffer below it. The prompt hides statuslines while
-it is open, so the two buffers stay adjacent when a statusline plugin loads
-lazily. The UI starts in insert mode on the response buffer.
+one-line, normally editable buffer below it. The plugin does not change
+`laststatus`; statusline placement follows your Neovim configuration. The UI
+starts in insert mode on the response buffer.
 
 - `Esc` returns to normal mode; `:w` or `:wq` submits the current response. An
   empty response is valid and is distinct from cancelling. The UI stays open

@@ -44,12 +44,9 @@ end
 ---@field previous_buf integer
 ---@field previous_win integer
 ---@field previous_view table
----@field previous_laststatus integer
 ---@field active boolean
 ---@field secret boolean
 ---@field closed boolean
----@field private guarding boolean
----@field private statusline_group integer
 ---@field private focus_mappings string[]
 local Surface = {}
 Surface.__index = Surface
@@ -66,7 +63,6 @@ function M.new()
   local previous_win = vim.api.nvim_get_current_win()
   local previous_buf = vim.api.nvim_get_current_buf()
   local previous_view = vim.fn.winsaveview()
-  local previous_laststatus = vim.o.laststatus
 
   local info_buf
   local input_buf
@@ -98,9 +94,7 @@ function M.new()
     vim.wo[input_win].sidescrolloff = 0
     vim.wo[input_win].cursorline = false
     vim.wo[input_win].winhighlight = "Normal:PolkitPrompt"
-    vim.wo[input_win].statusline = " "
     vim.wo[input_win].winbar = ""
-    vim.o.laststatus = 0
 
     vim.api.nvim_set_current_win(info_win)
   end)
@@ -113,33 +107,11 @@ function M.new()
     previous_buf = previous_buf,
     previous_win = previous_win,
     previous_view = previous_view,
-    previous_laststatus = previous_laststatus,
     active = false,
     secret = false,
     closed = false,
-    guarding = false,
     focus_mappings = {},
   }, Surface)
-
-  -- Statusline plugins such as lualine can load after this surface and set
-  -- `laststatus` from the value they see. Keep the two surfaces adjacent while
-  -- the prompt owns the screen.
-  surface.statusline_group =
-    vim.api.nvim_create_augroup("polkit_surface_statusline", { clear = true })
-  vim.api.nvim_create_autocmd("OptionSet", {
-    group = surface.statusline_group,
-    pattern = "laststatus",
-    callback = function()
-      if surface.closed or surface.guarding then
-        return
-      end
-      if vim.o.laststatus ~= 0 then
-        surface.guarding = true
-        vim.o.laststatus = 0
-        surface.guarding = false
-      end
-    end,
-  })
 
   return surface
 end
@@ -295,13 +267,6 @@ function Surface:close()
   if self.info_buf and vim.api.nvim_buf_is_valid(self.info_buf) then
     pcall(vim.api.nvim_buf_delete, self.info_buf, { force = true })
   end
-
-  if self.statusline_group then
-    pcall(vim.api.nvim_del_augroup_by_id, self.statusline_group)
-  end
-  pcall(function()
-    vim.o.laststatus = self.previous_laststatus
-  end)
 
   if self.previous_win and vim.api.nvim_win_is_valid(self.previous_win) then
     pcall(vim.api.nvim_set_current_win, self.previous_win)

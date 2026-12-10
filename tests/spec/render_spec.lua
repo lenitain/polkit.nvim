@@ -290,19 +290,14 @@ describe("renderer", function()
     renderer:close()
   end)
 
-  it("keeps statuslines hidden while open and restores them on close", function()
+  it("leaves laststatus unchanged", function()
     local previous = vim.o.laststatus
-    vim.o.laststatus = 3
 
     renderer = render.new()
-    assert.are.equal(0, vim.o.laststatus)
-
-    vim.o.laststatus = 2
-    assert.are.equal(0, vim.o.laststatus)
+    assert.are.equal(previous, vim.o.laststatus)
 
     renderer:close()
-    assert.are.equal(3, vim.o.laststatus)
-    vim.o.laststatus = previous
+    assert.are.equal(previous, vim.o.laststatus)
   end)
 
   it("renders every final state", function()
