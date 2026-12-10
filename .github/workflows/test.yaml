@@ -33,3 +33,5 @@ jobs:
       - run: nvim --version
 
       - run: nvim --headless -u NONE -l tests/run.lua
+
+      - run: nvim --headless -u NONE -l tests/ui_contract.lua

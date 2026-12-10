@@ -12,4 +12,8 @@ lint:
 test:
 	${NVIM:-nvim} --headless -u NONE -l tests/run.lua
 
-check: lint test
+# Run the real-terminal contract test. Requires a POSIX pty (`script`).
+ui-test:
+	${NVIM:-nvim} --headless -u NONE -l tests/ui_contract.lua
+
+check: lint test ui-test
