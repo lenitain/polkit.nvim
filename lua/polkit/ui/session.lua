@@ -3,11 +3,15 @@ local validate = require("polkit.validate")
 
 local M = {}
 
+---Read one response line. `prompt` is a label shown on its own line;
+---`on_change` receives the prompt and the current display.
+---@alias polkit.ReadInput fun(prompt: string, secret: boolean, on_done: fun(value: string?), on_change: fun(prompt: string, text: string)?)
+
 ---@class polkit.SessionDeps
 ---@field render polkit.Renderer
 ---@field display polkit.Config?
 ---@field send fun(message: table)
----@field read_input fun(prompt: string, secret: boolean, on_done: fun(value: string?), on_change: fun(text: string)?)
+---@field read_input polkit.ReadInput
 ---@field cancel fun(id: string)
 ---@field finish fun()
 
@@ -17,6 +21,14 @@ local M = {}
 ---@field private hooks polkit.Hooks
 local Session = {}
 Session.__index = Session
+
+---Prompts are labels on their own line. Drop trailing whitespace so PAM's
+---formatting does not change the layout; an empty prompt stays empty.
+---@param text string
+---@return string
+local function prompt_label(text)
+  return (text:gsub("%s+$", ""))
+end
 
 ---Create the protocol state machine for one UI session.
 ---
@@ -77,7 +89,7 @@ function Session:_auth_request(message)
     return
   end
 
-  self.deps.read_input("Authenticate as [1]: ", false, function(choice)
+  self.deps.read_input(prompt_label("Authenticate as [1]:"), false, function(choice)
     render:clear_input()
     if choice == nil then
       self:_hook("on_done", "cancelled", "the user cancelled authentication")
@@ -97,8 +109,8 @@ function Session:_auth_request(message)
       id = id,
       uid = identity.uid,
     })
-  end, function(text)
-    render:set_input(text)
+  end, function(prompt, text)
+    render:set_input(prompt, text)
   end)
 end
 
@@ -113,7 +125,7 @@ function Session:_prompt(message)
 
   local id = message.id
   local secret = not message.echo
-  self.deps.read_input(message.text, secret, function(value)
+  self.deps.read_input(prompt_label(message.text), secret, function(value)
     render:clear_input()
     if value == nil then
       self:_hook("on_done", "cancelled", "the user cancelled authentication")
@@ -127,8 +139,8 @@ function Session:_prompt(message)
       value = protocol.encode_secret(value),
     })
     render:set_info("Waiting for authentication…")
-  end, function(text)
-    render:set_input(text)
+  end, function(prompt, text)
+    render:set_input(prompt, text)
   end)
 end
 

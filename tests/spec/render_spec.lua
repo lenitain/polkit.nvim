@@ -158,11 +158,19 @@ describe("render model", function()
     assert.is_true(output:find("Authenticated", 1, true) ~= nil)
   end)
 
-  it("renders the input line and returns its index", function()
-    local model = render.build({ request = request(), input = "Password: **" })
+  it("renders the prompt above the input line", function()
+    local model = render.build({ request = request(), input_prompt = "Password:", input = "**" })
 
-    assert.are.equal("Password: **", model.lines[model.input_line])
+    assert.are.equal("Password:", model.lines[model.input_line - 1])
+    assert.are.equal("**", model.lines[model.input_line])
     assert.is_true(model.input_line > 1)
+  end)
+
+  it("keeps an empty input line when nothing is typed", function()
+    local model = render.build({ request = request(), input_prompt = "Password:", input = "" })
+
+    assert.are.equal("Password:", model.lines[model.input_line - 1])
+    assert.are.equal("", model.lines[model.input_line])
   end)
 
   it("handles null process, action and details fields", function()
@@ -178,6 +186,17 @@ describe("render model", function()
 
     assert.is_true(output:find("Authentication Required", 1, true) ~= nil)
     assert.is_true(output:find("Authenticate as", 1, true) ~= nil)
+    assert.is_true(output:find("Action:", 1, true) == nil)
+  end)
+
+  it("omits empty action and request ids", function()
+    local output = text({
+      request = request({ id = "", action = { id = "" } }),
+      display = { show_request_id = true },
+    })
+
+    assert.is_true(output:find("Action:", 1, true) == nil)
+    assert.is_true(output:find("Request:", 1, true) == nil)
   end)
 
   it("omits the pid when it is missing", function()
@@ -289,6 +308,11 @@ describe("renderer", function()
     assert.is_true(
       buffer_text(renderer):find("Authentication error: socket closed", 1, true) ~= nil
     )
+
+    renderer:set_done("error", "  socket closed  ")
+    assert.is_true(
+      buffer_text(renderer):find("Authentication error: socket closed", 1, true) ~= nil
+    )
   end)
 
   it("projects the request onto the fields that can be displayed", function()
@@ -327,7 +351,7 @@ describe("renderer", function()
     renderer = render.new()
     renderer:set_request(request())
 
-    renderer:set_input("Password:")
+    renderer:set_input("Password:", "")
     assert.is_true(buffer_text(renderer):find("Password:", 1, true) ~= nil)
 
     renderer:set_info("Waiting")
@@ -339,14 +363,22 @@ describe("renderer", function()
     assert.is_true(output:find("Attempt 2/3", 1, true) ~= nil)
   end)
 
-  it("puts the cursor on the input line", function()
+  it("puts the cursor on the response line", function()
     renderer = render.new()
     renderer:set_request(request())
-    renderer:set_input("Password: **")
 
-    assert.are.equal("Password: **", vim.api.nvim_get_current_line())
+    renderer:set_input("Password:", "")
+    assert.are.equal("", vim.api.nvim_get_current_line())
+    assert.are.equal(0, vim.api.nvim_win_get_cursor(0)[2])
+
+    renderer:set_input("Password:", "**")
+    local line_number = vim.fn.line(".")
+    local lines = vim.api.nvim_buf_get_lines(renderer.buf, 0, -1, false)
+    assert.are.equal("Password:", lines[line_number - 1])
+    assert.are.equal("**", vim.api.nvim_get_current_line())
 
     renderer:clear_input()
-    assert.is_true(buffer_text(renderer):find("Password: **", 1, true) == nil)
+    assert.is_true(buffer_text(renderer):find("Password:", 1, true) == nil)
+    assert.is_true(buffer_text(renderer):find("**", 1, true) == nil)
   end)
 end)

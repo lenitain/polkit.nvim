@@ -74,11 +74,13 @@ local function fake_renderer()
   end
 
   function renderer:clear_input()
+    self.input_prompt = nil
     self.input = nil
     table.insert(self.events, "clear_input")
   end
 
-  function renderer:set_input(text)
+  function renderer:set_input(prompt, text)
+    self.input_prompt = prompt
     self.input = text
     table.insert(self.events, "input")
   end
@@ -105,7 +107,7 @@ local function harness(read_input, display)
     read_input = function(prompt, secret, on_done, on_change)
       table.insert(state.prompts, { prompt = prompt, secret = secret })
       if on_change then
-        on_change(prompt)
+        on_change(prompt, "")
       end
       on_done(read_input(prompt, secret))
     end,
@@ -147,7 +149,7 @@ describe("session", function()
     state.session:handle(auth_request())
 
     assert.are.equal(1, #state.prompts)
-    assert.are.equal("Authenticate as [1]: ", state.prompts[1].prompt)
+    assert.are.equal("Authenticate as [1]:", state.prompts[1].prompt)
     assert.are.equal(false, state.prompts[1].secret)
     assert.are.equal(1001, state.sent[1].uid)
   end)
@@ -203,6 +205,25 @@ describe("session", function()
     assert.are.equal("respond", state.sent[2].type)
     assert.are.equal("hunter2", protocol.decode_secret(state.sent[2].value))
     assert.are.equal("Waiting for authentication…", state.renderer.status)
+  end)
+
+  it("trims trailing whitespace from the prompt label", function()
+    local cases = {
+      { "Password:", "Password:" },
+      { "Password:  ", "Password:" },
+      { "", "" },
+      { "  ", "" },
+    }
+
+    for _, case in ipairs(cases) do
+      local state = harness(function()
+        return ""
+      end)
+
+      state.session:handle({ type = "prompt", id = "1-1", text = case[1], echo = false })
+
+      assert.are.equal(case[2], state.prompts[1].prompt)
+    end
   end)
 
   it("passes echo through to non-secret prompts", function()

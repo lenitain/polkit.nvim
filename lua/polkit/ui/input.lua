@@ -95,17 +95,18 @@ local INPUT_GROUP = "polkit_input"
 
 ---Start reading one line with insert and normal modes.
 ---
----The prompt is drawn through `on_change`, which receives the prompt and the
----current display. `on_done` receives the submitted value, or nil when the
----user cancels. This function returns before the user has typed anything.
+---`prompt` is a label shown on its own line; the response is rendered below it.
+---`on_change` receives the prompt and the current display. `on_done` receives
+---the submitted value, or nil when the user cancels. This function returns
+---before the user has typed anything.
 ---
 ---The prompt starts in insert mode. `Enter` submits and `q` in normal mode
 ---cancels. Typed characters are recorded through `InsertCharPre` and kept in
----this module; the buffer only receives the prompt and the masked display.
+---this module; the buffer only receives the prompt label and the masked display.
 ---@param prompt string
 ---@param secret boolean
 ---@param on_done fun(value: string?)
----@param on_change fun(text: string)?
+---@param on_change fun(prompt: string, text: string)?
 function M.read(prompt, secret, on_done, on_change)
   local editor = M.new(secret)
   local buf = vim.api.nvim_get_current_buf()
@@ -117,7 +118,7 @@ function M.read(prompt, secret, on_done, on_change)
     if finished or not on_change then
       return
     end
-    on_change(prompt .. editor:display())
+    on_change(prompt, editor:display())
   end
 
   local function schedule_draw()
@@ -147,7 +148,7 @@ function M.read(prompt, secret, on_done, on_change)
 
   local function focus_input()
     if on_change then
-      on_change(prompt .. editor:display())
+      on_change(prompt, editor:display())
     end
   end
 

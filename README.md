@@ -191,8 +191,9 @@ The request buffer shows:
   the daemon could read `/proc`;
 - the offered identities and the current attempt (`attempt N/3`).
 
-The prompt is an input line in the request buffer. The UI starts in insert
-mode.
+The prompt label and the response are separate lines in the request buffer.
+The response line starts at column 0, so an empty response is unambiguous. The
+UI starts in insert mode.
 
 - `Enter` submits the line. An empty line is a valid empty response and is
   distinct from cancelling.

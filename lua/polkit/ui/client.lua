@@ -13,7 +13,7 @@ local CLOSE_DELAY_MS = 200
 ---@class polkit.RunOpts
 ---@field exit boolean? Quit nvim when the request ends (default true)
 ---@field socket_path string? Override POLKIT_AGENTD_SOCKET
----@field read_input (fun(prompt: string, secret: boolean, on_done: fun(value: string?), on_change: fun(text: string)?))? Override the keyboard reader
+---@field read_input polkit.ReadInput? Override the keyboard reader
 
 ---Connect to polkit-agentd and run one UI request.
 ---

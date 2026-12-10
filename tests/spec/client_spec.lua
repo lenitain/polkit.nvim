@@ -150,7 +150,7 @@ describe("client", function()
       read_input = function(prompt, secret, on_done, on_change)
         table.insert(prompts, { prompt = prompt, secret = secret })
         if on_change then
-          on_change(prompt)
+          on_change(prompt, "")
         end
         on_done("hunter2")
       end,
@@ -244,7 +244,7 @@ describe("client", function()
         prompts[answer_index] = prompt
         buffers[answer_index] = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
         if on_change then
-          on_change(prompt)
+          on_change(prompt, "")
         end
         on_done(answers[answer_index])
       end,

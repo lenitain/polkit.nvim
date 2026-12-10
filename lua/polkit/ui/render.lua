@@ -12,6 +12,7 @@ local ns = highlights.namespace()
 ---@field status_hl string?
 ---@field done string?
 ---@field done_hl string?
+---@field input_prompt string?
 ---@field input string?
 
 ---@class polkit.RenderModel
@@ -257,15 +258,17 @@ function M.build(state)
     end
   end
 
-  local show_action = display.show_action_id ~= false
-  local show_request = display.show_request_id and not is_null(request.id)
+  local action_id = is_null(action.id) and "" or tostring(action.id)
+  local request_id = is_null(request.id) and "" or tostring(request.id)
+  local show_action = display.show_action_id ~= false and action_id ~= ""
+  local show_request = display.show_request_id and request_id ~= ""
   if show_action or show_request then
     begin_block()
     if show_action then
-      push("Action: " .. (action.id or ""), "PolkitLabel")
+      push("Action: " .. action_id, "PolkitLabel")
     end
     if show_request then
-      push("Request: " .. tostring(request.id), "PolkitMuted")
+      push("Request: " .. request_id, "PolkitMuted")
     end
   end
 
@@ -333,10 +336,13 @@ function M.build(state)
   end
 
   local input_line
-  if state.input then
+  if state.input_prompt ~= nil then
     begin_block()
-    push(state.input, "PolkitPrompt")
-    input_line = #lines
+    if state.input_prompt ~= "" then
+      push(state.input_prompt, "PolkitPrompt")
+    end
+    input_line = #lines + 1
+    push(state.input or "", "PolkitPrompt")
     push("")
     push("Enter submit · q cancel", "PolkitPrompt")
   end
@@ -369,6 +375,7 @@ function M.new(display)
     identity = nil,
     done = nil,
     done_hl = nil,
+    input_prompt = nil,
     input = nil,
   }, Renderer)
 end
@@ -403,6 +410,7 @@ function Renderer:set_request(request)
   self.identity = nil
   self.status = nil
   self.done = nil
+  self.input_prompt = nil
   self.input = nil
   self:render()
 end
@@ -464,21 +472,28 @@ function Renderer:set_done(result, message)
   }
   self.done = labels[result] or tostring(result or "unknown")
   self.done_hl = result == "success" and "PolkitInfo" or "PolkitError"
+  self.input_prompt = nil
   self.input = nil
-  if message and message ~= vim.NIL and message ~= "" then
-    self.done = self.done .. ": " .. message
+  if type(message) == "string" then
+    local text = vim.trim(message)
+    if text ~= "" then
+      self.done = self.done .. ": " .. text
+    end
   end
   self:render()
 end
 
----Show the prompt and the current input display as the last line.
+---Show the prompt label and the current input display on separate lines.
+---@param prompt string
 ---@param text string
-function Renderer:set_input(text)
+function Renderer:set_input(prompt, text)
+  self.input_prompt = prompt
   self.input = text
   self:render()
 end
 
 function Renderer:clear_input()
+  self.input_prompt = nil
   self.input = nil
   self:render()
 end
